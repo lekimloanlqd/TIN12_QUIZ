@@ -1865,21 +1865,40 @@ CREATE POLICY "Cho phep cap nhat cai dat" ON public.quiz_settings
     FOR ALL USING (true);
 
 -- 8. BẬT TÍNH NĂNG REALTIME (ĐỂ GIÁO VIÊN NHẬN ĐIỂM HỌC SINH TỨC THÌ QUA WEBSOCKET)
-DO $
+DO $$
 BEGIN
     ALTER PUBLICATION supabase_realtime ADD TABLE public.student_attempts;
 EXCEPTION WHEN OTHERS THEN
     NULL;
-END $;
+END $$;
 
-DO $
+DO $$
 BEGIN
     ALTER PUBLICATION supabase_realtime ADD TABLE public.quiz_rooms;
 EXCEPTION WHEN OTHERS THEN
     NULL;
-END $;`;
+END $$;`;
 
-    
+    function normalizeClassText(str) {
+      return (str || '').trim().toLowerCase().replace(/\s+/g, '');
+    }
+
+    function doesAttemptBelongToRoom(attempt, room) {
+      if (!attempt || !room) return false;
+      const aRoomId = attempt.roomId || (attempt.sessionData && attempt.sessionData.roomId) || null;
+      const aRoomCode = attempt.roomCode || (attempt.sessionData && attempt.sessionData.roomCode) || null;
+
+      if (aRoomId && aRoomId === room.id) return true;
+      if (aRoomCode && aRoomCode === room.roomCode) return true;
+      // If the attempt explicitly belongs to another room, do not mix it here
+      if (aRoomId || aRoomCode) return false;
+
+      // Fallback for general/legacy attempts without room code: match by normalized class name
+      const aCls = normalizeClassText(attempt.className);
+      const rCls = normalizeClassText(room.className);
+      return aCls !== '' && aCls === rCls;
+    }
+
     function parseUrlJoinParameters() {
       let hashStr = window.location.hash ? window.location.hash.substring(1) : '';
       let searchStr = window.location.search ? window.location.search.substring(1) : '';
@@ -1892,8 +1911,12 @@ END $;`;
       }
       return {
         room: (combined.get('room') || '').trim(),
+        rid: (combined.get('rid') || '').trim(),
+        rname: (combined.get('rname') || '').trim(),
         targetClass: (combined.get('class') || '').trim(),
         quiz: (combined.get('quiz') || '').trim(),
+        dur: (combined.get('dur') || '').trim(),
+        notes: (combined.get('notes') || '').trim(),
         cloud: (combined.get('cloud') || '').trim()
       };
     }
@@ -2060,7 +2083,22 @@ END $;`;
                 if (dashScreen && !dashScreen.classList.contains('hidden')) {
                   await loadDashboardOverview();
                   await renderResultsTable();
+                  await renderRoomsDashboard();
+                  if (currentActiveReportRoomId) {
+                    await renderClassReportTable(false);
+                  }
                   showToast('🔔 Có kết quả làm bài mới vừa đồng bộ từ học sinh!');
+                }
+              }
+            )
+            .on(
+              'postgres_changes',
+              { event: '*', schema: 'public', table: 'quiz_rooms' },
+              async () => {
+                await this.getRooms(true);
+                const dashScreen = document.getElementById('screen-dashboard');
+                if (dashScreen && !dashScreen.classList.contains('hidden')) {
+                  await renderRoomsDashboard();
                 }
               }
             )
@@ -2072,6 +2110,28 @@ END $;`;
         }
       },
 
+      mapRemoteAttemptRow(row) {
+        const sData = row.session_data || null;
+        return {
+          attemptId: row.id,
+          quizId: (sData && sData.quizId) || 'bai-7-html',
+          quizTitle: (sData && sData.quizTitle) || 'Bài 7: HTML và Cấu Trúc Trang Web',
+          studentName: row.student_name,
+          className: row.class_name,
+          roomId: row.room_id || (sData && sData.roomId) || null,
+          roomCode: row.room_code || (sData && sData.roomCode) || null,
+          participationType: row.participation_type || 'GUEST',
+          score: parseFloat(row.score),
+          correctCount: row.correct_count,
+          totalPoints: row.total_points,
+          accuracyRate: parseFloat(row.accuracy_rate),
+          durationSeconds: row.duration_seconds,
+          submittedAt: Number(row.submitted_at),
+          practiceMode: row.practice_mode || (sData && sData.practiceMode) || 'INSTANT',
+          sessionData: sData
+        };
+      },
+
       async syncRemoteToLocal() {
         if (!this.client || !this.isOnline) return;
         try {
@@ -2079,29 +2139,13 @@ END $;`;
             .from('student_attempts')
             .select('*')
             .order('submitted_at', { ascending: false })
-            .limit(200);
+            .limit(300);
 
-          if (!attErr && Array.isArray(remoteAttempts) && remoteAttempts.length > 0) {
+          if (!attErr && Array.isArray(remoteAttempts)) {
             const localAttempts = this.getLocalAttempts();
             const mergedMap = new Map();
             remoteAttempts.forEach(row => {
-              mergedMap.set(row.id, {
-                attemptId: row.id,
-                quizTitle: 'Bài 7: HTML và Cấu Trúc Trang Web',
-                studentName: row.student_name,
-                className: row.class_name,
-                roomId: row.room_id || null,
-                roomCode: row.room_code || null,
-                participationType: row.participation_type || 'GUEST',
-                score: parseFloat(row.score),
-                correctCount: row.correct_count,
-                totalPoints: row.total_points,
-                accuracyRate: parseFloat(row.accuracy_rate),
-                durationSeconds: row.duration_seconds,
-                submittedAt: Number(row.submitted_at),
-                practiceMode: row.practice_mode || 'INSTANT',
-                sessionData: row.session_data || null
-              });
+              mergedMap.set(row.id, this.mapRemoteAttemptRow(row));
             });
             localAttempts.forEach(a => {
               if (!mergedMap.has(a.attemptId)) {
@@ -2111,6 +2155,8 @@ END $;`;
             const mergedList = Array.from(mergedMap.values()).sort((a, b) => b.submittedAt - a.submittedAt);
             this.saveLocalAttempts(mergedList);
           }
+
+          await this.getRooms(true);
 
           const { data: remoteQuestions, error: qErr } = await this.client
             .from('quiz_questions')
@@ -2139,7 +2185,6 @@ END $;`;
         }
       },
 
-      
       getLocalRooms() {
         try {
           const raw = localStorage.getItem(ROOMS_STORAGE_KEY);
@@ -2163,14 +2208,15 @@ END $;`;
       },
 
       async getRooms(forceRemote = false) {
+        const localList = this.getLocalRooms();
         if (this.client && this.isOnline) {
           try {
             const { data, error } = await this.client
               .from('quiz_rooms')
               .select('*')
               .order('created_at', { ascending: false });
-            if (!error && Array.isArray(data) && data.length > 0) {
-              const list = data.map(r => ({
+            if (!error && Array.isArray(data)) {
+              const remoteList = data.map(r => ({
                 id: r.id,
                 name: r.name,
                 className: r.class_name,
@@ -2182,21 +2228,27 @@ END $;`;
                 isActive: r.is_active !== false,
                 createdAt: new Date(r.created_at).getTime()
               }));
-              this.saveLocalRooms(list);
-              return list;
+              const remoteIds = new Set(remoteList.map(r => r.id));
+              const pendingLocal = localList.filter(r => r._pendingSync && !remoteIds.has(r.id));
+              const merged = [...pendingLocal, ...remoteList];
+              if (merged.length > 0) {
+                this.saveLocalRooms(merged);
+                return merged;
+              }
             }
           } catch (e) {
             console.warn('[DatabaseService] Failed to fetch remote rooms:', e);
           }
         }
-        return this.getLocalRooms();
+        return localList;
       },
 
       async saveRoom(room) {
+        const localRoom = { ...room, _pendingSync: false };
         const list = this.getLocalRooms();
         const idx = list.findIndex(r => r.id === room.id);
-        if (idx >= 0) list[idx] = room;
-        else list.unshift(room);
+        if (idx >= 0) list[idx] = localRoom;
+        else list.unshift(localRoom);
         this.saveLocalRooms(list);
 
         if (this.client && this.isOnline) {
@@ -2213,11 +2265,21 @@ END $;`;
               is_active: room.isActive !== false
             };
             const { error } = await this.client.from('quiz_rooms').upsert(payload);
-            if (error) console.error('[DatabaseService] Save room error to Supabase:', error.message);
+            if (error) {
+              console.error('[DatabaseService] Save room error to Supabase:', error.message);
+              localRoom._pendingSync = true;
+              this.saveLocalRooms(list);
+              return { ok: false, error: error.message };
+            }
+            return { ok: true };
           } catch (e) {
             console.error('[DatabaseService] Network error saving room to Supabase:', e);
+            localRoom._pendingSync = true;
+            this.saveLocalRooms(list);
+            return { ok: false, error: e.message };
           }
         }
+        return { ok: false, error: 'Offline' };
       },
 
       async deleteRoom(roomId) {
@@ -2294,6 +2356,7 @@ END $;`;
       },
 
       async getAttempts(forceRemote = false) {
+        const localList = this.getLocalAttempts();
         if (this.client && this.isOnline) {
           try {
             const { data, error } = await this.client
@@ -2302,69 +2365,97 @@ END $;`;
               .order('submitted_at', { ascending: false });
 
             if (!error && Array.isArray(data)) {
-              const list = data.map(row => ({
-                attemptId: row.id,
-                quizTitle: 'Bài 7: HTML và Cấu Trúc Trang Web',
-                studentName: row.student_name,
-                className: row.class_name,
-                roomId: row.room_id || null,
-                roomCode: row.room_code || null,
-                participationType: row.participation_type || 'GUEST',
-                score: parseFloat(row.score),
-                correctCount: row.correct_count,
-                totalPoints: row.total_points,
-                accuracyRate: parseFloat(row.accuracy_rate),
-                durationSeconds: row.duration_seconds,
-                submittedAt: Number(row.submitted_at),
-                practiceMode: row.practice_mode || 'INSTANT',
-                sessionData: row.session_data || null
-              }));
-              this.saveLocalAttempts(list);
-              return list;
+              const remoteList = data.map(row => this.mapRemoteAttemptRow(row));
+              const remoteIds = new Set(remoteList.map(a => a.attemptId));
+              // Preserve any locally pending unsynced attempts so they are never wiped
+              const pendingLocal = localList.filter(a => a._pendingSync && !remoteIds.has(a.attemptId));
+              const merged = [...pendingLocal, ...remoteList].sort((a, b) => b.submittedAt - a.submittedAt);
+              this.saveLocalAttempts(merged);
+              return merged;
             }
           } catch (err) {
             console.warn('[DatabaseService] Failed to fetch remote attempts, using local mirror:', err);
           }
         }
-        return this.getLocalAttempts();
+        return localList;
+      },
+
+      buildAttemptPayload(attempt, includeRoomCols = true) {
+        const enrichedSessionData = {
+          ...(attempt.sessionData || {}),
+          roomId: attempt.roomId || (attempt.sessionData && attempt.sessionData.roomId) || null,
+          roomCode: attempt.roomCode || (attempt.sessionData && attempt.sessionData.roomCode) || null,
+          quizId: attempt.quizId || (attempt.sessionData && attempt.sessionData.quizId) || 'bai-7-html',
+          quizTitle: attempt.quizTitle || (attempt.sessionData && attempt.sessionData.quizTitle) || 'Bài 7: HTML và Cấu Trúc Trang Web',
+          practiceMode: attempt.practiceMode || (attempt.sessionData && attempt.sessionData.practiceMode) || 'INSTANT'
+        };
+
+        const payload = {
+          id: attempt.attemptId,
+          student_name: attempt.studentName,
+          class_name: attempt.className,
+          participation_type: attempt.participationType || 'GUEST',
+          score: attempt.score,
+          correct_count: attempt.correctCount,
+          total_points: attempt.totalPoints,
+          accuracy_rate: attempt.accuracyRate,
+          duration_seconds: attempt.durationSeconds,
+          submitted_at: attempt.submittedAt,
+          practice_mode: attempt.practiceMode || 'INSTANT',
+          session_data: enrichedSessionData
+        };
+
+        if (includeRoomCols) {
+          payload.room_id = enrichedSessionData.roomId;
+          payload.room_code = enrichedSessionData.roomCode;
+        }
+        return payload;
       },
 
       async saveAttempt(attempt) {
+        // Ensure room metadata is embedded in both top-level and sessionData
+        const enrichedAttempt = {
+          ...attempt,
+          sessionData: {
+            ...(attempt.sessionData || {}),
+            roomId: attempt.roomId || (attempt.sessionData && attempt.sessionData.roomId) || null,
+            roomCode: attempt.roomCode || (attempt.sessionData && attempt.sessionData.roomCode) || null,
+            quizId: attempt.quizId || (attempt.sessionData && attempt.sessionData.quizId) || 'bai-7-html',
+            quizTitle: attempt.quizTitle || 'Bài 7: HTML và Cấu Trúc Trang Web',
+            practiceMode: attempt.practiceMode || 'INSTANT'
+          },
+          _pendingSync: true
+        };
+
         // 1. Save to local mirror immediately (guarantees zero data loss)
         const list = this.getLocalAttempts();
-        list.unshift(attempt);
+        list.unshift(enrichedAttempt);
         this.saveLocalAttempts(list);
 
         // 2. Persist to Supabase Cloud PostgreSQL
         if (this.client && this.isOnline) {
           try {
-            const payload = {
-              id: attempt.attemptId,
-              student_name: attempt.studentName,
-              class_name: attempt.className,
-              room_id: attempt.roomId || null,
-              room_code: attempt.roomCode || null,
-              participation_type: attempt.participationType || 'GUEST',
-              score: attempt.score,
-              correct_count: attempt.correctCount,
-              total_points: attempt.totalPoints,
-              accuracy_rate: attempt.accuracyRate,
-              duration_seconds: attempt.durationSeconds,
-              submitted_at: attempt.submittedAt,
-              practice_mode: attempt.practiceMode || 'INSTANT',
-              session_data: attempt.sessionData || null
-            };
-
-            const { error } = await this.client
+            let { error } = await this.client
               .from('student_attempts')
-              .upsert(payload);
+              .upsert(this.buildAttemptPayload(enrichedAttempt, true));
+
+            // Automatic fallback if Supabase table hasn't added room_id/room_code columns yet
+            if (error && /room_id|room_code|schema cache|42703|PGRST204/i.test(error.message || error.code || '')) {
+              console.warn('[DatabaseService] Retrying attempt upsert using session_data fallback (room columns not yet migrated in DB):', error.message);
+              const fallbackRes = await this.client
+                .from('student_attempts')
+                .upsert(this.buildAttemptPayload(enrichedAttempt, false));
+              error = fallbackRes.error;
+            }
 
             if (error) {
               console.error('[DatabaseService] Supabase insert error:', error.message);
               showToast('⚠️ Đã lưu cục bộ. Lỗi đồng bộ Cloud: ' + error.message);
             } else {
-              console.log('[DatabaseService] Saved attempt permanently to Supabase Cloud!');
-              showToast('☁️ Đã lưu vĩnh viễn kết quả lên Supabase Cloud Database!');
+              enrichedAttempt._pendingSync = false;
+              this.saveLocalAttempts(list);
+              console.log('[DatabaseService] Saved attempt permanently to Supabase Cloud (Room:', enrichedAttempt.roomCode || 'General', ')!');
+              showToast('☁️ Đã lưu vĩnh viễn kết quả vào phòng & Supabase Cloud!');
             }
           } catch (e) {
             console.error('[DatabaseService] Network error saving to Supabase:', e);
@@ -2396,26 +2487,36 @@ END $;`;
 
         try {
           const localAttempts = this.getLocalAttempts();
-          const rows = localAttempts.map(a => ({
-            id: a.attemptId,
-            student_name: a.studentName,
-            class_name: a.className,
-            participation_type: a.participationType || 'GUEST',
-            score: a.score,
-            correct_count: a.correctCount,
-            total_points: a.totalPoints,
-            accuracy_rate: a.accuracyRate,
-            duration_seconds: a.durationSeconds,
-            submitted_at: a.submittedAt,
-            practice_mode: a.practiceMode || 'INSTANT',
-            session_data: a.sessionData || null
-          }));
+          const rows = localAttempts.map(a => this.buildAttemptPayload(a, true));
 
           if (rows.length > 0) {
-            const { error: attErr } = await this.client
+            let { error: attErr } = await this.client
               .from('student_attempts')
               .upsert(rows);
+            if (attErr && /room_id|room_code|schema cache|42703|PGRST204/i.test(attErr.message || attErr.code || '')) {
+              const fallbackRows = localAttempts.map(a => this.buildAttemptPayload(a, false));
+              const fallbackRes = await this.client.from('student_attempts').upsert(fallbackRows);
+              attErr = fallbackRes.error;
+            }
             if (attErr) throw attErr;
+          }
+
+          // Also sync rooms to quiz_rooms if table exists
+          const localRooms = this.getLocalRooms();
+          if (localRooms.length > 0) {
+            const roomRows = localRooms.map(r => ({
+              id: r.id,
+              name: r.name,
+              class_name: r.className,
+              quiz_id: r.quizId,
+              quiz_title: r.quizTitle,
+              room_code: r.roomCode,
+              duration_minutes: r.durationMinutes || 20,
+              notes: r.notes || '',
+              is_active: r.isActive !== false
+            }));
+            const { error: rErr } = await this.client.from('quiz_rooms').upsert(roomRows);
+            if (rErr) console.warn('[DatabaseService] quiz_rooms sync skipped/warning:', rErr.message);
           }
 
           const questions = getActiveQuestions();
@@ -2607,9 +2708,16 @@ GRANT ALL ON TABLE public.quiz_settings TO anon, authenticated;
 
     async function refreshCloudData() {
       showToast('Đang tải dữ liệu mới nhất từ Supabase Cloud...');
-      const list = await DatabaseService.getAttempts(true);
+      const [list] = await Promise.all([
+        DatabaseService.getAttempts(true),
+        DatabaseService.getRooms(true)
+      ]);
       await loadDashboardOverview();
       await renderResultsTable();
+      await renderRoomsDashboard();
+      if (currentActiveReportRoomId) {
+        await renderClassReportTable(false);
+      }
       showToast(`Đã làm mới xong ${list.length} kết quả từ Cloud!`);
     }
 
@@ -2676,6 +2784,10 @@ GRANT ALL ON TABLE public.quiz_settings TO anon, authenticated;
     }
 
     function openGuestJoinModal(quizId) {
+      window.ACTIVE_JOIN_ROOM = null;
+      const banner = document.getElementById('guestRoomInfoBanner');
+      if (banner) banner.classList.add('hidden');
+
       const selectedId = quizId || 'bai-7-html';
       const selectEl = document.getElementById('guestQuizSelect');
       if (selectEl) {
@@ -2698,14 +2810,14 @@ GRANT ALL ON TABLE public.quiz_settings TO anon, authenticated;
       openModal('modal-pin');
     }
 
-    function submitPinCode() {
+    async function submitPinCode() {
       const pin = document.getElementById('pinCodeInput').value.trim();
       if (!pin) {
         alert('Vui lòng nhập mã PIN phòng hoặc mã bài!');
         return;
       }
-      // 1. Check class rooms first
-      const rooms = DatabaseService.getLocalRooms();
+      // 1. Check class rooms first (sync from Cloud if online)
+      const rooms = await DatabaseService.getRooms(true);
       const matchedRoom = rooms.find(r => r.roomCode === pin);
       if (matchedRoom) {
         closeModal('modal-pin');
@@ -2749,13 +2861,16 @@ GRANT ALL ON TABLE public.quiz_settings TO anon, authenticated;
         questions = questions.sort(() => Math.random() - 0.5);
       }
 
+      const activeRoom = window.ACTIVE_JOIN_ROOM || null;
+      const durMin = (activeRoom && activeRoom.durationMinutes) || selectedQuiz.durationMinutes || 20;
+
       currentSession = {
         quizId: selectedQuiz.id,
         quizTitle: selectedQuiz.title,
         studentName: name,
         className: className,
-        roomId: window.ACTIVE_JOIN_ROOM ? window.ACTIVE_JOIN_ROOM.id : null,
-        roomCode: window.ACTIVE_JOIN_ROOM ? window.ACTIVE_JOIN_ROOM.roomCode : null,
+        roomId: activeRoom ? activeRoom.id : null,
+        roomCode: activeRoom ? activeRoom.roomCode : null,
         practiceMode: mode,
         questions: questions,
         currentIndex: 0,
@@ -2763,7 +2878,7 @@ GRANT ALL ON TABLE public.quiz_settings TO anon, authenticated;
         trueFalseAnswers: {},    // qId -> {a: true, b: false...}
         isAnswerChecked: false,
         streak: 0,
-        timeRemaining: (selectedQuiz.durationMinutes || 20) * 60,
+        timeRemaining: durMin * 60,
         startTime: Date.now()
       };
 
@@ -3094,12 +3209,14 @@ GRANT ALL ON TABLE public.quiz_settings TO anon, authenticated;
 
       const attemptRecord = {
         attemptId: 'att-' + Date.now(),
+        quizId: currentSession.quizId || 'bai-7-html',
         quizTitle: currentSession.quizTitle || 'Bài 7: HTML và Cấu Trúc Trang Web',
         studentName: currentSession.studentName,
         className: currentSession.className,
-        roomId: currentSession.roomId || null,
-        roomCode: currentSession.roomCode || null,
+        roomId: currentSession.roomId || (window.ACTIVE_JOIN_ROOM && window.ACTIVE_JOIN_ROOM.id) || null,
+        roomCode: currentSession.roomCode || (window.ACTIVE_JOIN_ROOM && window.ACTIVE_JOIN_ROOM.roomCode) || null,
         participationType: 'GUEST',
+        practiceMode: currentSession.practiceMode || 'INSTANT',
         score: scoreOutOf10,
         correctCount: correctCount,
         totalPoints: totalPoints,
@@ -3228,8 +3345,10 @@ GRANT ALL ON TABLE public.quiz_settings TO anon, authenticated;
     }
 
     function retryCurrentQuiz() {
-      if (lastCompletedAttempt) {
-        openGuestJoinModal('bai-7-html');
+      if (window.ACTIVE_JOIN_ROOM) {
+        openGuestJoinModalForRoom(window.ACTIVE_JOIN_ROOM);
+      } else if (lastCompletedAttempt) {
+        openGuestJoinModal(lastCompletedAttempt.quizId || 'bai-7-html');
       }
     }
 
@@ -3891,10 +4010,16 @@ GRANT ALL ON TABLE public.quiz_settings TO anon, authenticated;
 
       const base = window.location.origin + window.location.pathname;
       let hashParts = [
-        `room=${room.roomCode}`,
+        `room=${encodeURIComponent(room.roomCode)}`,
+        `rid=${encodeURIComponent(room.id)}`,
+        `rname=${encodeURIComponent(room.name)}`,
         `class=${encodeURIComponent(room.className)}`,
-        `quiz=${encodeURIComponent(room.quizId)}`
+        `quiz=${encodeURIComponent(room.quizId || 'bai-7-html')}`,
+        `dur=${encodeURIComponent(room.durationMinutes || 20)}`
       ];
+      if (room.notes) {
+        hashParts.push(`notes=${encodeURIComponent(room.notes)}`);
+      }
 
       if (url && key) {
         const cloudPayload = encodeURIComponent(btoa(unescape(encodeURIComponent(JSON.stringify({ u: url, k: key })))));
@@ -3962,22 +4087,27 @@ GRANT ALL ON TABLE public.quiz_settings TO anon, authenticated;
         createdAt: Date.now()
       };
 
-      await DatabaseService.saveRoom(newRoom);
+      const saveRes = await DatabaseService.saveRoom(newRoom);
       closeModal('modal-create-room');
       await renderRoomsDashboard();
-      showToast(`✅ Đã tạo phòng lớp ${className} (Mã: ${roomCode}) thành công!`);
 
       // Automatically copy shareable link for teacher convenience
       const link = getRoomShareableLink(newRoom);
-      copyToClipboard(link, `Đã tạo phòng và sao chép link giao bài cho Lớp ${className}! Link tự động kích hoạt 'Supabase Cloud: Đã kết nối'.`);
+      if (saveRes && !saveRes.ok && saveRes.error && saveRes.error !== 'Offline') {
+        copyToClipboard(link, `Đã tạo phòng Lớp ${className} & copy link! Lưu ý: hãy chạy lại mã SQL trong tab Supabase để đồng bộ danh sách phòng lên Cloud.`);
+      } else {
+        copyToClipboard(link, `✅ Đã tạo phòng Lớp ${className} (Mã: ${roomCode}) và copy link tự động kết nối Cloud!`);
+      }
     }
 
     async function renderRoomsDashboard() {
       const container = document.getElementById('roomsGridContainer');
       if (!container) return;
 
-      const rooms = await DatabaseService.getRooms();
-      const attempts = DatabaseService.getLocalAttempts();
+      const [rooms, attempts] = await Promise.all([
+        DatabaseService.getRooms(true),
+        DatabaseService.getAttempts(true)
+      ]);
 
       const badge = document.getElementById('roomsCountBadge');
       if (badge) badge.innerText = `${rooms.length} phòng đang hoạt động`;
@@ -3999,21 +4129,14 @@ GRANT ALL ON TABLE public.quiz_settings TO anon, authenticated;
       }
 
       container.innerHTML = rooms.map(room => {
-        // Compute stats for this room/class
-        const classAttempts = attempts.filter(a => 
-          (a.roomCode && a.roomCode === room.roomCode) ||
-          (a.className && a.className.trim().toLowerCase() === room.className.trim().toLowerCase())
-        );
+        const classAttempts = attempts.filter(a => doesAttemptBelongToRoom(a, room));
 
         const count = classAttempts.length;
         let avgScore = 0;
-        let avgAcc = 0;
         let maxScore = 0;
         if (count > 0) {
           const sumScore = classAttempts.reduce((acc, a) => acc + (a.score || 0), 0);
-          const sumAcc = classAttempts.reduce((acc, a) => acc + (a.accuracyRate || 0), 0);
           avgScore = (sumScore / count).toFixed(1);
-          avgAcc = (sumAcc / count).toFixed(1);
           maxScore = Math.max(...classAttempts.map(a => a.score || 0)).toFixed(1);
         }
 
@@ -4124,10 +4247,10 @@ GRANT ALL ON TABLE public.quiz_settings TO anon, authenticated;
       }
     }
 
-    function viewClassRoomReport(roomId) {
+    async function viewClassRoomReport(roomId) {
       currentActiveReportRoomId = roomId;
-      const rooms = DatabaseService.getLocalRooms();
-      const room = rooms.find(r => r.id === roomId);
+      const rooms = await DatabaseService.getRooms(true);
+      const room = rooms.find(r => r.id === roomId) || DatabaseService.getLocalRooms().find(r => r.id === roomId);
       if (!room) return;
 
       document.getElementById('roomsMainContainer').classList.add('hidden');
@@ -4138,7 +4261,7 @@ GRANT ALL ON TABLE public.quiz_settings TO anon, authenticated;
       document.getElementById('reportRoomTitle').innerText = room.name;
       document.getElementById('reportRoomQuizName').innerText = 'Bài làm: ' + room.quizTitle;
 
-      renderClassReportTable();
+      await renderClassReportTable(true);
       window.scrollTo(0, 0);
     }
 
@@ -4159,17 +4282,16 @@ GRANT ALL ON TABLE public.quiz_settings TO anon, authenticated;
       exportClassRoomCsv(currentActiveReportRoomId);
     }
 
-    function renderClassReportTable() {
+    async function renderClassReportTable(fetchRemote = false) {
       if (!currentActiveReportRoomId) return;
       const rooms = DatabaseService.getLocalRooms();
       const room = rooms.find(r => r.id === currentActiveReportRoomId);
       if (!room) return;
 
-      const allAttempts = DatabaseService.getLocalAttempts();
-      const classAttempts = allAttempts.filter(a => 
-        (a.roomCode && a.roomCode === room.roomCode) ||
-        (a.className && a.className.trim().toLowerCase() === room.className.trim().toLowerCase())
-      );
+      const allAttempts = fetchRemote
+        ? await DatabaseService.getAttempts(true)
+        : DatabaseService.getLocalAttempts();
+      const classAttempts = allAttempts.filter(a => doesAttemptBelongToRoom(a, room));
 
       // KPIs
       const totalCount = classAttempts.length;
@@ -4267,21 +4389,19 @@ GRANT ALL ON TABLE public.quiz_settings TO anon, authenticated;
     async function deleteClassAttempt(attemptId) {
       if (confirm('Xóa kết quả làm bài này khỏi cơ sở dữ liệu?')) {
         await DatabaseService.deleteAttempt(attemptId);
-        renderClassReportTable();
+        await renderClassReportTable(false);
         await loadDashboardOverview();
         showToast('Đã xóa kết quả làm bài.');
       }
     }
 
-    function exportClassRoomCsv(roomId) {
+    async function exportClassRoomCsv(roomId) {
       const rooms = DatabaseService.getLocalRooms();
       const room = rooms.find(r => r.id === roomId);
       if (!room) return;
 
-      const attempts = DatabaseService.getLocalAttempts().filter(a => 
-        (a.roomCode && a.roomCode === room.roomCode) ||
-        (a.className && a.className.trim().toLowerCase() === room.className.trim().toLowerCase())
-      );
+      const allAttempts = await DatabaseService.getAttempts(true);
+      const attempts = allAttempts.filter(a => doesAttemptBelongToRoom(a, room));
 
       let csv = 'STT,Họ và tên,Lớp,Mã Phòng,Chế độ làm bài,Điểm số (/10),Số câu đúng,Tổng số câu,Tỷ lệ (%),Thời gian làm bài (giây),Ngày nộp\n';
       attempts.forEach((a, i) => {
@@ -4307,7 +4427,7 @@ GRANT ALL ON TABLE public.quiz_settings TO anon, authenticated;
       if (selectEl) selectEl.value = room.quizId || 'bai-7-html';
 
       const classInput = document.getElementById('guestClassInput');
-      if (classInput) {
+      if (classInput && room.className) {
         classInput.value = room.className;
       }
 
@@ -4377,13 +4497,35 @@ GRANT ALL ON TABLE public.quiz_settings TO anon, authenticated;
       try {
         const urlParams = parseUrlJoinParameters();
         if (urlParams.room || urlParams.targetClass) {
-          const rooms = DatabaseService.getLocalRooms();
+          const rooms = await DatabaseService.getRooms(true);
           let matchedRoom = null;
           if (urlParams.room) {
-            matchedRoom = rooms.find(r => r.roomCode === urlParams.room);
+            matchedRoom = rooms.find(r => r.roomCode === urlParams.room || (urlParams.rid && r.id === urlParams.rid));
           }
-          if (!matchedRoom && urlParams.targetClass) {
-            matchedRoom = rooms.find(r => r.className.trim().toLowerCase() === urlParams.targetClass.trim().toLowerCase());
+          if (!matchedRoom && urlParams.targetClass && !urlParams.room) {
+            matchedRoom = rooms.find(r => normalizeClassText(r.className) === normalizeClassText(urlParams.targetClass));
+          }
+
+          // Reconstruct room directly from URL parameters if not yet synced in Supabase quiz_rooms
+          if (!matchedRoom && urlParams.room) {
+            const quizObj = sampleQuizzes.find(q => q.id === urlParams.quiz) || sampleQuizzes[0];
+            matchedRoom = {
+              id: urlParams.rid || ('room-' + urlParams.room),
+              name: urlParams.rname || ('Phòng Lớp ' + (urlParams.targetClass || urlParams.room)),
+              className: urlParams.targetClass || '',
+              quizId: quizObj.id,
+              quizTitle: quizObj.title,
+              roomCode: urlParams.room,
+              durationMinutes: parseInt(urlParams.dur, 10) || 20,
+              notes: urlParams.notes || 'Lớp học và bài làm đã được giáo viên đồng bộ tự động.',
+              isActive: true,
+              createdAt: Date.now()
+            };
+            const localRooms = DatabaseService.getLocalRooms();
+            if (!localRooms.some(r => r.roomCode === matchedRoom.roomCode)) {
+              localRooms.unshift(matchedRoom);
+              DatabaseService.saveLocalRooms(localRooms);
+            }
           }
 
           if (matchedRoom) {

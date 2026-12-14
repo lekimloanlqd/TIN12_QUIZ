@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>QUIZ SMART – Học Vui, Luyện Tập Thông Minh</title>
-  <meta name="description" content="Nền tảng ôn tập trắc nghiệm Tin học 12 trực tuyến phong cách Quizizz - Bài 7: HTML và Cấu trúc trang web">
+  <title>QUIZ SMART – 12 | Học Vui – Luyện Tập Thông Minh – Chinh Phục Tri Thức</title>
+  <meta name="description" content="Nền tảng ôn tập trắc nghiệm Tin học 12 trực tuyến QUIZ SMART – 12: 4 phân hệ ôn tập, ngân hàng câu hỏi tập trung, chấm điểm chuẩn THPT 2025.">
   <!-- Tailwind CSS CDN -->
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- Google Fonts -->
@@ -13,6 +13,10 @@
   <link href="https://fonts.googleapis.com/css2?family=Quicksand:wght@500;600;700&family=Lexend:wght@400;600;700;800;900&display=swap" rel="stylesheet">
   <!-- FontAwesome Icons -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+  <!-- DOMPurify (XSS Sanitization for HTML Rich Text) -->
+  <script src="https://cdn.jsdelivr.net/npm/dompurify@3.2.4/dist/purify.min.js"></script>
+  <!-- SheetJS (Real Excel .xlsx Import/Export) -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <!-- Supabase Client SDK (PostgreSQL Cloud Database) -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <!-- __SUPABASE_ENV_SLOT__ -->
@@ -136,7 +140,7 @@
           <i class="fa-solid fa-bolt text-lg"></i>
         </div>
         <div>
-          <h1 class="font-black text-lg text-quiz-darkPurple tracking-wide leading-none">QUIZ SMART</h1>
+          <h1 class="font-black text-lg text-quiz-darkPurple tracking-wide leading-none">QUIZ SMART – 12</h1>
           <p class="text-[11px] font-medium text-slate-500">Học vui – Luyện tập thông minh</p>
         </div>
       </div>
@@ -199,15 +203,31 @@
         </div>
       </div>
 
+      <!-- 4 Study Modules (4 Phân hệ ôn tập) -->
+      <div class="space-y-3">
+        <div class="flex items-center justify-between">
+          <h3 class="text-sm sm:text-base font-black text-slate-900 flex items-center gap-2">
+            <i class="fa-solid fa-layer-group text-quiz-purple"></i>
+            <span>4 Phân Hệ Ôn Tập Tin Học 12</span>
+          </h3>
+          <button onclick="selectStudyModule('ALL')" id="moduleFilterAllBtn" class="px-3 py-1 rounded-full text-xs font-bold bg-quiz-purple text-white transition">
+            Tất cả
+          </button>
+        </div>
+        <div id="moduleCardsContainer" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <!-- Rendered via JS -->
+        </div>
+      </div>
+
       <!-- Search & Filters -->
       <div class="flex flex-col sm:flex-row gap-3 items-center justify-between">
         <div class="relative w-full sm:w-80">
           <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-3.5 text-slate-400 text-sm"></i>
-          <input type="text" id="searchInput" oninput="renderQuizList()" placeholder="Tìm bài tập, mã PIN..." class="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-quiz-purple text-sm">
+          <input type="text" id="searchInput" oninput="renderQuizList()" placeholder="Tìm bài tập, chủ đề, mã PIN..." class="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-quiz-purple text-sm">
         </div>
-        <div class="text-xs text-slate-500 font-semibold flex items-center space-x-1.5 self-end sm:self-center">
-          <i class="fa-solid fa-layer-group text-quiz-purple"></i>
-          <span>Danh sách bài tập ôn luyện</span>
+        <div id="activeModuleLabel" class="text-xs text-slate-500 font-semibold flex items-center space-x-1.5 self-end sm:self-center">
+          <i class="fa-solid fa-list text-quiz-purple"></i>
+          <span>Tất cả bài tập & đề ôn luyện</span>
         </div>
       </div>
 
@@ -287,27 +307,36 @@
 
         <div class="py-2">
           <div class="text-5xl font-black" id="resultScore">9.2</div>
-          <p class="text-white/70 text-sm font-bold mt-1">trên thang điểm 10.0</p>
+          <p class="text-white/70 text-sm font-bold mt-1">điểm quy đổi thang 10.0</p>
+          <p id="resultRawScoreText" class="text-xs font-bold text-amber-200 mt-1.5">Điểm gốc THPT: 0.00 / 0.00 đ</p>
         </div>
 
         <div class="inline-block px-4 py-1.5 rounded-xl bg-white/20 text-xs font-semibold backdrop-blur-sm" id="resultPointsBadge">
           Đạt 24 / 26 ý đánh giá (92.3%)
         </div>
+
+        <div id="resultCloudSyncBanner" class="hidden mt-2 inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-[11px] font-bold bg-white/15 backdrop-blur-sm">
+          <!-- Updated dynamically after real saveAttempt -->
+        </div>
       </div>
 
-      <!-- 3 Metrics Cards -->
-      <div class="grid grid-cols-3 gap-3">
+      <!-- 4 Metrics Cards -->
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div class="bg-white rounded-2xl p-4 border border-slate-100 text-center shadow-sm">
           <p class="text-xs text-slate-500 font-medium">Số ý đúng</p>
-          <p id="metricCorrect" class="text-2xl font-black text-quiz-green mt-1">24</p>
+          <p id="metricCorrect" class="text-2xl font-black text-quiz-green mt-1">0</p>
         </div>
         <div class="bg-white rounded-2xl p-4 border border-slate-100 text-center shadow-sm">
-          <p class="text-xs text-slate-500 font-medium">Số ý sai</p>
-          <p id="metricIncorrect" class="text-2xl font-black text-quiz-red mt-1">2</p>
+          <p class="text-xs text-slate-500 font-medium">Số ý sai / trống</p>
+          <p id="metricIncorrect" class="text-2xl font-black text-quiz-red mt-1">0</p>
+        </div>
+        <div class="bg-white rounded-2xl p-4 border border-slate-100 text-center shadow-sm">
+          <p class="text-xs text-slate-500 font-medium">Xếp loại</p>
+          <p id="metricGradeLabel" class="text-lg font-black text-quiz-purple mt-1.5">Khá</p>
         </div>
         <div class="bg-white rounded-2xl p-4 border border-slate-100 text-center shadow-sm">
           <p class="text-xs text-slate-500 font-medium">Thời gian</p>
-          <p id="metricDuration" class="text-2xl font-black text-quiz-blue mt-1">12:30</p>
+          <p id="metricDuration" class="text-2xl font-black text-quiz-blue mt-1">00:00</p>
         </div>
       </div>
 
@@ -1035,9 +1064,9 @@
             <span id="guestRoomBannerCode" class="px-2 py-0.5 rounded-full bg-quiz-purple text-white text-[10px] font-black tracking-wider">MÃ: 121001</span>
           </div>
           <p id="guestRoomBannerDesc" class="text-[11px] text-purple-800 font-medium leading-tight">Lớp học và bài tập đã được giáo viên đồng bộ tự động.</p>
-          <div class="flex items-center gap-1.5 text-[10px] font-bold text-emerald-700 bg-white/80 p-1.5 rounded-lg border border-emerald-200">
-            <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-            <span>Supabase Cloud: Đã kết nối (Bài làm sẽ được lưu vĩnh viễn)</span>
+          <div class="cloud-status-badge flex items-center gap-1.5 text-[10px] font-bold text-slate-700 bg-white/80 p-1.5 rounded-lg border border-slate-200 cursor-pointer" onclick="openDatabaseConfigModal()">
+            <span class="w-2 h-2 rounded-full bg-slate-400"></span>
+            <span>Đang kiểm tra kết nối Cloud...</span>
           </div>
         </div>
 
@@ -1394,27 +1423,212 @@
         }
       });
 
-      // 3. Security Sanitize (XSS Prevention)
-      str = str.replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '');
-      str = str.replace(/<iframe\b[^<]*(?:(?!<\/iframe>)<[^<]*)*<\/iframe>/gi, '');
-      str = str.replace(/<object\b[^<]*(?:(?!<\/object>)<[^<]*)*<\/object>/gi, '');
-      str = str.replace(/<embed\b[^<]*(?:(?!<\/embed>)<[^<]*)*<\/embed>/gi, '');
-      str = str.replace(/\s*on[a-zA-Z]+\s*=\s*(?:\"[^\"]*\"|\x27[^\x27]*\x27|[^\s>]+)/gi, '');
-      str = str.replace(/href\s*=\s*(?:\"javascript:[^\"]*\"|\x27javascript:[^\x27]*\x27|javascript:[^\s>]+)/gi, 'href="#"');
+      // 3. Security Sanitize (DOMPurify + Fallback XSS Prevention)
+      if (window.DOMPurify && typeof window.DOMPurify.sanitize === 'function') {
+        str = window.DOMPurify.sanitize(str, {
+          ALLOWED_TAGS: [
+            'p', 'div', 'span', 'br', 'b', 'strong', 'i', 'em', 'u', 's', 'del',
+            'sub', 'sup', 'ul', 'ol', 'li', 'table', 'thead', 'tbody', 'tr', 'th', 'td',
+            'code', 'pre', 'mark', 'small', 'blockquote', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'img', 'a'
+          ],
+          ALLOWED_ATTR: ['class', 'href', 'target', 'rel', 'src', 'alt', 'width', 'height', 'colspan', 'rowspan'],
+          ALLOW_DATA_ATTR: false
+        });
+      } else {
+        str = str.replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '');
+        str = str.replace(/<iframe\b[^<]*(?:(?!<\/iframe>)<[^<]*)*<\/iframe>/gi, '');
+        str = str.replace(/<object\b[^<]*(?:(?!<\/object>)<[^<]*)*<\/object>/gi, '');
+        str = str.replace(/<embed\b[^<]*(?:(?!<\/embed>)<[^<]*)*<\/embed>/gi, '');
+        str = str.replace(/\s*on[a-zA-Z]+\s*=\s*(?:\"[^\"]*\"|\x27[^\x27]*\x27|[^\s>]+)/gi, '');
+        str = str.replace(/href\s*=\s*(?:\"javascript:[^\"]*\"|\x27javascript:[^\x27]*\x27|javascript:[^\s>]+)/gi, 'href="#"');
+      }
 
       return str;
+    }
+
+    function escapeHtml(input) {
+      if (input === null || input === undefined) return '';
+      return String(input)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
     }
 
     function formatHtmlText(str) {
       return renderRichText(str);
     }
 
-    // Database & Sample Question Dataset for Bai 7
+    // ================= 4 PHÂN HỆ ÔN TẬP (STUDY MODULES) =================
+    const DEFAULT_MODULES = [
+      {
+        code: 'LESSON',
+        name: 'Ôn tập theo bài học',
+        shortTitle: 'Theo bài học',
+        description: 'Bám sát từng bài trong chương trình Tin học 12',
+        icon: 'fa-book-open',
+        colorClass: 'from-purple-600 to-indigo-600',
+        badgeClass: 'bg-purple-50 text-purple-700 border-purple-200'
+      },
+      {
+        code: 'PERIODIC',
+        name: 'Kiểm tra định kỳ',
+        shortTitle: 'Định kỳ',
+        description: 'Giữa HKI, Cuối HKI, Giữa HKII & Cuối HKII',
+        icon: 'fa-clipboard-check',
+        colorClass: 'from-blue-600 to-cyan-600',
+        badgeClass: 'bg-blue-50 text-blue-700 border-blue-200'
+      },
+      {
+        code: 'TOPIC',
+        name: 'Chủ đề thi tốt nghiệp',
+        shortTitle: 'Theo chủ đề',
+        description: 'Luyện sâu theo từng chủ đề trọng tâm A, B, D, F',
+        icon: 'fa-layer-group',
+        colorClass: 'from-amber-500 to-orange-600',
+        badgeClass: 'bg-amber-50 text-amber-800 border-amber-200'
+      },
+      {
+        code: 'GRADUATION',
+        name: 'Luyện đề tốt nghiệp THPT',
+        shortTitle: 'Luyện đề THPT',
+        description: 'Mô phỏng đề chuẩn 2025 có đồng hồ đếm ngược',
+        icon: 'fa-graduation-cap',
+        colorClass: 'from-emerald-600 to-teal-600',
+        badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200'
+      }
+    ];
+
+    let activeStudyModuleFilter = 'ALL';
+
+    function getModuleMeta(moduleCode) {
+      return DEFAULT_MODULES.find(m => m.code === moduleCode) || DEFAULT_MODULES[0];
+    }
+
+    // ================= CÔNG CỤ CHẤM ĐIỂM CHUẨN THPT 2025 =================
+    // MCQ (4 phương án): đúng = 0.25 đ, sai/bỏ trống = 0 đ
+    // Đúng/Sai (4 ý a,b,c,d): 0 đúng = 0 | 1 đúng = 0.1 | 2 đúng = 0.25 | 3 đúng = 0.5 | 4 đúng = 1.0 đ
+    // Điểm quy đổi thang 10 = (rawScore / maxScore) * 10
+    const TF_SCORE_TABLE = { 0: 0, 1: 0.1, 2: 0.25, 3: 0.5, 4: 1.0 };
+
+    function gradeQuizAttempt(questions, selectedOptions = {}, trueFalseAnswers = {}) {
+      let rawScore = 0;
+      let maxScore = 0;
+      let mcqScore = 0;
+      let tfScore = 0;
+      let correctCount = 0;
+      let totalPoints = 0;
+      const perQuestionResults = [];
+
+      (questions || []).forEach(q => {
+        if (q.type === 'MCQ') {
+          maxScore += 0.25;
+          totalPoints += 1;
+          const chosenDisplayIdx = selectedOptions[q.id];
+          // Map shuffled option index back to original option index when optionOrder is present
+          const chosenOrigIdx = (chosenDisplayIdx !== undefined && chosenDisplayIdx !== null && Array.isArray(q.optionOrder))
+            ? q.optionOrder[chosenDisplayIdx]
+            : chosenDisplayIdx;
+          const isCorrect = chosenOrigIdx === q.correctIndex;
+          const earned = isCorrect ? 0.25 : 0;
+          rawScore += earned;
+          mcqScore += earned;
+          if (isCorrect) correctCount += 1;
+
+          perQuestionResults.push({
+            questionId: q.id,
+            type: 'MCQ',
+            chosenIndex: chosenOrigIdx !== undefined ? chosenOrigIdx : null,
+            correctIndex: q.correctIndex,
+            earned,
+            max: 0.25,
+            isCorrect,
+            correctSubCount: isCorrect ? 1 : 0,
+            totalSubCount: 1
+          });
+        } else {
+          const stmts = Array.isArray(q.statements) ? q.statements : [];
+          const qMax = stmts.length === 4 ? 1.0 : Number((stmts.length * 0.25).toFixed(2));
+          maxScore += qMax;
+          totalPoints += stmts.length;
+
+          const tfMap = trueFalseAnswers[q.id] || {};
+          let rightSub = 0;
+          stmts.forEach(st => {
+            if (tfMap[st.key] === st.isTrue) {
+              rightSub += 1;
+            }
+          });
+          correctCount += rightSub;
+          const earned = stmts.length === 4
+            ? (TF_SCORE_TABLE[rightSub] ?? 0)
+            : Number((rightSub * 0.25).toFixed(2));
+          rawScore += earned;
+          tfScore += earned;
+
+          perQuestionResults.push({
+            questionId: q.id,
+            type: 'TRUE_FALSE',
+            answers: tfMap,
+            earned,
+            max: qMax,
+            isCorrect: stmts.length > 0 && rightSub === stmts.length,
+            correctSubCount: rightSub,
+            totalSubCount: stmts.length
+          });
+        }
+      });
+
+      rawScore = Number(rawScore.toFixed(2));
+      maxScore = Number(maxScore.toFixed(2));
+      mcqScore = Number(mcqScore.toFixed(2));
+      tfScore = Number(tfScore.toFixed(2));
+      const normalizedScore = maxScore > 0 ? Number(((rawScore / maxScore) * 10).toFixed(2)) : 0;
+      const accuracyRate = totalPoints > 0 ? Number(((correctCount / totalPoints) * 100).toFixed(1)) : 0;
+      const incorrectCount = Math.max(0, totalPoints - correctCount);
+
+      return {
+        rawScore,
+        maxScore,
+        mcqScore,
+        tfScore,
+        normalizedScore,
+        correctCount,
+        incorrectCount,
+        totalPoints,
+        accuracyRate,
+        perQuestionResults
+      };
+    }
+
+    function getGradeClassification(scoreOutOf10) {
+      const s = Number(scoreOutOf10) || 0;
+      if (s >= 8.0) return { label: 'Giỏi', badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
+      if (s >= 6.5) return { label: 'Khá', badgeClass: 'bg-blue-50 text-blue-700 border-blue-200' };
+      if (s >= 5.0) return { label: 'Trung bình', badgeClass: 'bg-amber-50 text-amber-800 border-amber-200' };
+      return { label: 'Chưa đạt', badgeClass: 'bg-red-50 text-red-700 border-red-200' };
+    }
+
+    function shuffleArrayWithOrder(arr) {
+      const indices = arr.map((_, i) => i);
+      for (let i = indices.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [indices[i], indices[j]] = [indices[j], indices[i]];
+      }
+      return {
+        shuffled: indices.map(i => arr[i]),
+        order: indices
+      };
+    }
+
+    // Database & Sample Question Dataset (4 Modules)
     const sampleQuizzes = [
       {
         id: 'bai-7-html',
         title: 'Bài 7: HTML và Cấu Trúc Trang Web',
         subject: 'Tin học 12',
+        moduleType: 'LESSON',
         grade: 'Khối 12',
         teacherName: 'Lưu Gia Ly (GV Tin học 12/1B)',
         pinCode: '789123',
@@ -1427,6 +1641,7 @@
         id: 'bai-8-dinh-dang',
         title: 'Bài 8: Định Dạng Văn Bản & Siêu Liên Kết',
         subject: 'Tin học 12',
+        moduleType: 'LESSON',
         grade: 'Khối 12',
         teacherName: 'Tổ Tin Học',
         pinCode: '456789',
@@ -1434,6 +1649,45 @@
         totalPoints: 26,
         totalQuestions: 14,
         description: 'Luyện tập các thẻ định dạng khối, liên kết a href và danh sách ol, ul.'
+      },
+      {
+        id: 'kt-giua-hk1',
+        title: 'Đề Ôn Tập Giữa Học Kỳ I – Tin Học 12',
+        subject: 'Kiểm tra định kỳ',
+        moduleType: 'PERIODIC',
+        grade: 'Khối 12',
+        teacherName: 'Tổ Tin Học',
+        pinCode: '201101',
+        durationMinutes: 45,
+        totalPoints: 26,
+        totalQuestions: 14,
+        description: 'Tổng hợp kiến thức trọng tâm giữa HKI bám sát cấu trúc đề kiểm tra định kỳ.'
+      },
+      {
+        id: 'topic-f-html',
+        title: 'Chủ Đề F: Tạo Trang Web (HTML & Cấu Trúc)',
+        subject: 'Chủ đề thi TN',
+        moduleType: 'TOPIC',
+        grade: 'Khối 12',
+        teacherName: 'Tổ Tin Học',
+        pinCode: '301104',
+        durationMinutes: 25,
+        totalPoints: 26,
+        totalQuestions: 14,
+        description: 'Luyện sâu theo chủ đề F phục vụ kỳ thi tốt nghiệp THPT môn Tin học.'
+      },
+      {
+        id: 'de-tn-thpt-01',
+        title: 'Đề Thi Thử Tốt Nghiệp THPT 2025 – Đề Số 01',
+        subject: 'Thi tốt nghiệp THPT',
+        moduleType: 'GRADUATION',
+        grade: 'Khối 12',
+        teacherName: 'Tổ Tin Học',
+        pinCode: '401202',
+        durationMinutes: 50,
+        totalPoints: 26,
+        totalQuestions: 14,
+        description: 'Thi thử mô phỏng đề chuẩn 2025 (MCQ 0.25đ • Đúng/Sai 0 / 0.1 / 0.25 / 0.5 / 1.0đ).'
       }
     ];
 
@@ -1695,65 +1949,179 @@
     ];
 
     const SQL_SCHEMA_CONTENT = `-- ========================================================
--- QUIZ SMART: SUPABASE POSTGRESQL DATABASE SCHEMA
--- HỌC VUI, LUYỆN TẬP THÔNG MINH - TIN HỌC 12 (BÀI 7)
+-- QUIZ SMART – 12: SUPABASE POSTGRESQL DATABASE SCHEMA (V2)
+-- HỌC VUI – LUYỆN TẬP THÔNG MINH – CHINH PHỤC TRI THỨC
 -- ========================================================
--- Chạy toàn bộ mã script này trong mục SQL Editor của Supabase
--- để tạo các bảng lưu trữ vĩnh viễn, bảo mật RLS và Realtime.
+-- Chạy toàn bộ mã script này trong mục SQL Editor của Supabase.
+-- Script hoàn toàn idempotent (an toàn khi chạy nhiều lần, không xóa dữ liệu cũ).
 
--- 1. BẢNG LƯU TRỮ KẾT QUẢ LÀM BÀI CỦA HỌC SINH (STUDENT ATTEMPTS)
+-- 1. BẢNG 4 PHÂN HỆ ÔN TẬP (STUDY CATEGORIES / MODULES)
+CREATE TABLE IF NOT EXISTS public.study_categories (
+    id TEXT PRIMARY KEY,
+    code TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    description TEXT,
+    icon TEXT DEFAULT 'fa-book',
+    sort_order INTEGER DEFAULT 1,
+    is_active BOOLEAN DEFAULT TRUE,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+INSERT INTO public.study_categories (id, code, name, description, icon, sort_order)
+VALUES
+  ('cat-lesson', 'LESSON', 'Ôn tập theo từng bài học', 'Ôn tập kiến thức và câu hỏi bám sát từng bài trong chương trình Tin học 12.', 'fa-book-open', 1),
+  ('cat-periodic', 'PERIODIC', 'Ôn tập kiểm tra định kỳ', 'Tổng hợp kiến thức ôn tập Giữa HKI, Cuối HKI, Giữa HKII và Cuối HKII.', 'fa-clipboard-check', 2),
+  ('cat-topic', 'TOPIC', 'Ôn tập theo chủ đề thi tốt nghiệp', 'Luyện sâu theo từng chủ đề trọng tâm A, B, C, D phục vụ kỳ thi tốt nghiệp THPT.', 'fa-layer-group', 3),
+  ('cat-graduation', 'GRADUATION', 'Luyện đề thi tốt nghiệp THPT', 'Thi thử mô phỏng đề tốt nghiệp THPT có đồng hồ đếm ngược và chấm điểm chuẩn 2025.', 'fa-graduation-cap', 4)
+ON CONFLICT (id) DO NOTHING;
+
+-- 2. BẢNG CHỦ ĐỀ ÔN TẬP / THI TỐT NGHIỆP (STUDY TOPICS)
+CREATE TABLE IF NOT EXISTS public.study_topics (
+    id TEXT PRIMARY KEY,
+    category_code TEXT NOT NULL DEFAULT 'TOPIC',
+    name TEXT NOT NULL,
+    description TEXT,
+    sort_order INTEGER DEFAULT 1,
+    is_active BOOLEAN DEFAULT TRUE,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+INSERT INTO public.study_topics (id, category_code, name, description, sort_order)
+VALUES
+  ('topic-a', 'TOPIC', 'Chủ đề A: Máy tính và xã hội tri thức', 'Trí tuệ nhân tạo (AI), đạo đức và ứng dụng thực tiễn.', 1),
+  ('topic-b', 'TOPIC', 'Chủ đề B: Mạng máy tính và Internet', 'Giao thức TCP/IP, thiết bị mạng, chia sẻ tài nguyên.', 2),
+  ('topic-d', 'TOPIC', 'Chủ đề D: Đạo đức, pháp luật và văn hóa số', 'Giao tiếp an toàn, bản quyền số, phòng chống lừa đảo.', 3),
+  ('topic-f', 'TOPIC', 'Chủ đề F: Tạo trang web (HTML & CSS)', 'Cấu trúc HTML, định dạng văn bản, siêu liên kết, bảng và biểu mẫu.', 4)
+ON CONFLICT (id) DO NOTHING;
+
+-- 3. BẢNG BÀI HỌC (LESSONS)
+CREATE TABLE IF NOT EXISTS public.lessons (
+    id TEXT PRIMARY KEY,
+    topic_id TEXT,
+    title TEXT NOT NULL,
+    grade TEXT DEFAULT 'Khối 12',
+    description TEXT,
+    sort_order INTEGER DEFAULT 1,
+    is_active BOOLEAN DEFAULT TRUE,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+INSERT INTO public.lessons (id, topic_id, title, description, sort_order)
+VALUES
+  ('bai-7-html', 'topic-f', 'Bài 7: HTML và Cấu Trúc Trang Web', 'Cấu trúc tệp HTML, các thẻ tiêu đề, đoạn văn, thẻ head/body.', 7),
+  ('bai-8-dinh-dang', 'topic-f', 'Bài 8: Định Dạng Văn Bản & Siêu Liên Kết', 'Thẻ định dạng văn bản, danh sách, siêu liên kết <a>.', 8)
+ON CONFLICT (id) DO NOTHING;
+
+-- 4. BẢNG BỘ ĐỀ / BÀI KIỂM TRA (QUIZZES)
+CREATE TABLE IF NOT EXISTS public.quizzes (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    subject TEXT DEFAULT 'Tin học 12',
+    module_type TEXT DEFAULT 'LESSON',
+    lesson_id TEXT,
+    topic_id TEXT,
+    description TEXT,
+    pin_code TEXT,
+    duration_minutes INTEGER DEFAULT 20,
+    max_score NUMERIC(6, 2) DEFAULT 6.50,
+    total_points INTEGER DEFAULT 26,
+    is_published BOOLEAN DEFAULT TRUE,
+    shuffle_questions BOOLEAN DEFAULT FALSE,
+    shuffle_options BOOLEAN DEFAULT FALSE,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 5. BẢNG LƯU TRỮ KẾT QUẢ LÀM BÀI CỦA HỌC SINH (STUDENT ATTEMPTS)
 CREATE TABLE IF NOT EXISTS public.student_attempts (
     id TEXT PRIMARY KEY,
     student_name TEXT NOT NULL,
     class_name TEXT NOT NULL,
     room_id TEXT,
     room_code TEXT,
+    quiz_id TEXT,
+    module_type TEXT DEFAULT 'LESSON',
     participation_type TEXT DEFAULT 'GUEST',
-    score NUMERIC(4, 2) NOT NULL,
+    score NUMERIC(6, 2) NOT NULL,
+    max_score NUMERIC(6, 2),
+    normalized_score NUMERIC(4, 2),
     correct_count INTEGER NOT NULL,
+    incorrect_count INTEGER,
     total_points INTEGER NOT NULL,
     accuracy_rate NUMERIC(5, 2) NOT NULL,
     duration_seconds INTEGER NOT NULL,
+    completion_status TEXT DEFAULT 'COMPLETED',
+    started_at BIGINT,
     submitted_at BIGINT NOT NULL,
     practice_mode TEXT DEFAULT 'INSTANT',
     session_data JSONB,
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
--- Tự động thêm cột phòng nếu bảng đã tạo trước đó
+-- Migration an toàn cho bảng student_attempts đã tồn tại từ bản cũ
 ALTER TABLE public.student_attempts ADD COLUMN IF NOT EXISTS room_id TEXT;
 ALTER TABLE public.student_attempts ADD COLUMN IF NOT EXISTS room_code TEXT;
+ALTER TABLE public.student_attempts ADD COLUMN IF NOT EXISTS quiz_id TEXT;
+ALTER TABLE public.student_attempts ADD COLUMN IF NOT EXISTS module_type TEXT DEFAULT 'LESSON';
+ALTER TABLE public.student_attempts ADD COLUMN IF NOT EXISTS max_score NUMERIC(6, 2);
+ALTER TABLE public.student_attempts ADD COLUMN IF NOT EXISTS normalized_score NUMERIC(4, 2);
+ALTER TABLE public.student_attempts ADD COLUMN IF NOT EXISTS incorrect_count INTEGER;
+ALTER TABLE public.student_attempts ADD COLUMN IF NOT EXISTS completion_status TEXT DEFAULT 'COMPLETED';
+ALTER TABLE public.student_attempts ADD COLUMN IF NOT EXISTS started_at BIGINT;
 
--- Index tăng tốc tìm kiếm và sắp xếp kết quả
 CREATE INDEX IF NOT EXISTS idx_attempts_submitted_at ON public.student_attempts (submitted_at DESC);
 CREATE INDEX IF NOT EXISTS idx_attempts_class_name ON public.student_attempts (class_name);
 CREATE INDEX IF NOT EXISTS idx_attempts_student_name ON public.student_attempts (student_name);
 CREATE INDEX IF NOT EXISTS idx_attempts_room_code ON public.student_attempts (room_code);
+CREATE INDEX IF NOT EXISTS idx_attempts_room_id ON public.student_attempts (room_id);
+CREATE INDEX IF NOT EXISTS idx_attempts_module_type ON public.student_attempts (module_type);
 
--- 2. BẢNG QUẢN LÝ PHÒNG HỌC & BÁO CÁO THEO LỚP (QUIZ ROOMS)
+-- 6. BẢNG QUẢN LÝ PHÒNG HỌC & BÁO CÁO THEO LỚP (QUIZ ROOMS)
 CREATE TABLE IF NOT EXISTS public.quiz_rooms (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
     class_name TEXT NOT NULL,
     quiz_id TEXT NOT NULL,
     quiz_title TEXT NOT NULL,
+    module_type TEXT DEFAULT 'LESSON',
     room_code TEXT NOT NULL UNIQUE,
     duration_minutes INTEGER DEFAULT 20,
+    practice_mode TEXT DEFAULT 'INSTANT',
+    max_attempts INTEGER DEFAULT 0,
+    start_time TIMESTAMPTZ,
+    end_time TIMESTAMPTZ,
+    status TEXT DEFAULT 'OPEN',
+    allow_edit_class BOOLEAN DEFAULT TRUE,
     notes TEXT,
     is_active BOOLEAN DEFAULT TRUE,
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+-- Migration an toàn cho bảng quiz_rooms đã tồn tại từ bản cũ
+ALTER TABLE public.quiz_rooms ADD COLUMN IF NOT EXISTS module_type TEXT DEFAULT 'LESSON';
+ALTER TABLE public.quiz_rooms ADD COLUMN IF NOT EXISTS practice_mode TEXT DEFAULT 'INSTANT';
+ALTER TABLE public.quiz_rooms ADD COLUMN IF NOT EXISTS max_attempts INTEGER DEFAULT 0;
+ALTER TABLE public.quiz_rooms ADD COLUMN IF NOT EXISTS start_time TIMESTAMPTZ;
+ALTER TABLE public.quiz_rooms ADD COLUMN IF NOT EXISTS end_time TIMESTAMPTZ;
+ALTER TABLE public.quiz_rooms ADD COLUMN IF NOT EXISTS status TEXT DEFAULT 'OPEN';
+ALTER TABLE public.quiz_rooms ADD COLUMN IF NOT EXISTS allow_edit_class BOOLEAN DEFAULT TRUE;
+
 CREATE INDEX IF NOT EXISTS idx_rooms_class_name ON public.quiz_rooms (class_name);
 CREATE INDEX IF NOT EXISTS idx_rooms_code ON public.quiz_rooms (room_code);
 
--- 3. BẢNG LƯU TRỮ NGÂN HÀNG CÂU HỎI (QUIZ QUESTIONS)
+-- 7. BẢNG LƯU TRỮ NGÂN HÀNG CÂU HỎI TẬP TRUNG (QUIZ QUESTIONS)
 CREATE TABLE IF NOT EXISTS public.quiz_questions (
     id BIGINT PRIMARY KEY,
     part INTEGER DEFAULT 1,
     type TEXT DEFAULT 'MCQ',
     level TEXT,
+    module_type TEXT DEFAULT 'LESSON',
+    topic_id TEXT,
+    lesson_id TEXT DEFAULT 'bai-7-html',
+    quiz_ids JSONB DEFAULT '[]'::jsonb,
+    image_url TEXT,
+    source TEXT,
     prompt TEXT NOT NULL,
     options JSONB,
     correct_index INTEGER,
@@ -1766,7 +2134,31 @@ CREATE TABLE IF NOT EXISTS public.quiz_questions (
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
--- 4. BẢNG CÀI ĐẶT BÀI TẬP VÀ MÃ PIN (QUIZ SETTINGS)
+-- Migration an toàn cho bảng quiz_questions đã tồn tại từ bản cũ
+ALTER TABLE public.quiz_questions ADD COLUMN IF NOT EXISTS module_type TEXT DEFAULT 'LESSON';
+ALTER TABLE public.quiz_questions ADD COLUMN IF NOT EXISTS topic_id TEXT;
+ALTER TABLE public.quiz_questions ADD COLUMN IF NOT EXISTS lesson_id TEXT DEFAULT 'bai-7-html';
+ALTER TABLE public.quiz_questions ADD COLUMN IF NOT EXISTS quiz_ids JSONB DEFAULT '[]'::jsonb;
+ALTER TABLE public.quiz_questions ADD COLUMN IF NOT EXISTS image_url TEXT;
+ALTER TABLE public.quiz_questions ADD COLUMN IF NOT EXISTS source TEXT;
+
+-- 8. BẢNG LOG CHI TIẾT CÂU TRẢ LỜI (PHỤC VỤ PHÂN TÍCH TỶ LỆ SAI TỪNG CÂU)
+CREATE TABLE IF NOT EXISTS public.student_answers (
+    id TEXT PRIMARY KEY,
+    attempt_id TEXT NOT NULL,
+    question_id BIGINT NOT NULL,
+    question_type TEXT NOT NULL,
+    answer_data JSONB,
+    score_earned NUMERIC(4, 2) DEFAULT 0,
+    max_score NUMERIC(4, 2) DEFAULT 0,
+    is_correct BOOLEAN DEFAULT FALSE,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_student_answers_attempt ON public.student_answers (attempt_id);
+CREATE INDEX IF NOT EXISTS idx_student_answers_question ON public.student_answers (question_id);
+
+-- 9. BẢNG CÀI ĐẶT BÀI TẬP VÀ MÃ PIN (QUIZ SETTINGS)
 CREATE TABLE IF NOT EXISTS public.quiz_settings (
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL,
@@ -1778,106 +2170,114 @@ CREATE TABLE IF NOT EXISTS public.quiz_settings (
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
--- Cài đặt mặc định cho Bài 7
 INSERT INTO public.quiz_settings (id, title, subject, pin_code, duration_minutes, total_points, is_redo_allowed)
 VALUES ('bai-7-html', 'Bài 7: HTML và Cấu Trúc Trang Web', 'Tin học 12', '789123', 20, 26, true)
 ON CONFLICT (id) DO NOTHING;
 
 -- Phòng mẫu mặc định cho các lớp
-INSERT INTO public.quiz_rooms (id, name, class_name, quiz_id, quiz_title, room_code, duration_minutes, notes)
-VALUES 
-  ('room-12a1', 'Phòng Ôn Tập Bài 7 HTML - Lớp 12A1', '12A1', 'bai-7-html', 'Bài 7: HTML và Cấu Trúc Trang Web', '121001', 20, 'Ôn tập trắc nghiệm Bài 7 có chấm điểm hệ số 1. Nộp bài trước 21h00.'),
-  ('room-12-1b', 'Phòng Kiểm Tra 15 Phút - Lớp 12/1B', '12/1B', 'bai-7-html', 'Bài 7: HTML và Cấu Trúc Trang Web', '121002', 20, 'Lớp 12/1B vào làm bài nghiêm túc, điểm lưu vĩnh viễn trên Supabase Cloud.'),
-  ('room-12a2', 'Phòng Luyện Thi Trắc Nghiệm - Lớp 12A2', '12A2', 'bai-7-html', 'Bài 7: HTML và Cấu Trúc Trang Web', '121003', 20, 'Luyện tập kỹ năng đọc và nhận biết thẻ HTML cấu trúc trang web.')
+INSERT INTO public.quiz_rooms (id, name, class_name, quiz_id, quiz_title, module_type, room_code, duration_minutes, notes)
+VALUES
+  ('room-12a1', 'Phòng Ôn Tập Bài 7 HTML - Lớp 12A1', '12A1', 'bai-7-html', 'Bài 7: HTML và Cấu Trúc Trang Web', 'LESSON', '121001', 20, 'Ôn tập trắc nghiệm Bài 7 có chấm điểm hệ số 1. Nộp bài trước 21h00.'),
+  ('room-12-1b', 'Phòng Kiểm Tra 15 Phút - Lớp 12/1B', '12/1B', 'bai-7-html', 'Bài 7: HTML và Cấu Trúc Trang Web', 'PERIODIC', '121002', 20, 'Lớp 12/1B vào làm bài nghiêm túc, điểm lưu trên Supabase Cloud.'),
+  ('room-12a2', 'Phòng Luyện Thi Trắc Nghiệm - Lớp 12A2', '12A2', 'bai-7-html', 'Bài 7: HTML và Cấu Trúc Trang Web', 'GRADUATION', '121003', 20, 'Luyện tập kỹ năng đọc và nhận biết thẻ HTML cấu trúc trang web.')
 ON CONFLICT (id) DO NOTHING;
 
--- 5. CẤP QUYỀN TRUY CẬP CHO VAI TRÒ ANON VÀ AUTHENTICATED (BẮT BUỘC ĐỂ TRÁNH LỖI PERMISSION DENIED)
+-- 10. CẤP QUYỀN TRUY CẬP CHO VAI TRÒ ANON VÀ AUTHENTICATED
 GRANT USAGE ON SCHEMA public TO anon, authenticated;
+GRANT ALL ON TABLE public.study_categories TO anon, authenticated;
+GRANT ALL ON TABLE public.study_topics TO anon, authenticated;
+GRANT ALL ON TABLE public.lessons TO anon, authenticated;
+GRANT ALL ON TABLE public.quizzes TO anon, authenticated;
 GRANT ALL ON TABLE public.student_attempts TO anon, authenticated;
+GRANT ALL ON TABLE public.student_answers TO anon, authenticated;
 GRANT ALL ON TABLE public.quiz_rooms TO anon, authenticated;
 GRANT ALL ON TABLE public.quiz_questions TO anon, authenticated;
 GRANT ALL ON TABLE public.quiz_settings TO anon, authenticated;
 GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated;
 
--- 6. KÍCH HOẠT ROW LEVEL SECURITY (RLS)
+-- 11. KÍCH HOẠT ROW LEVEL SECURITY (RLS)
+ALTER TABLE public.study_categories ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.study_topics ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.lessons ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.quizzes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.student_attempts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.student_answers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.quiz_rooms ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.quiz_questions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.quiz_settings ENABLE ROW LEVEL SECURITY;
 
--- 7. CHÍNH SÁCH BẢO MẬT (RLS POLICIES)
+-- 12. CHÍNH SÁCH BẢO MẬT (RLS POLICIES)
+-- Lưu ý bảo mật: Để hỗ trợ chế độ Khách (Guest) không đăng nhập trên web hiện tại,
+-- các policy bên dưới cho phép anon đọc/ghi các bảng học tập.
+-- Khi triển khai production có Supabase Auth cho giáo viên, nên giới hạn
+-- UPDATE/DELETE trên quiz_rooms, quiz_questions, quizzes, student_attempts theo auth.uid().
 
--- Học sinh và Giáo viên có thể đọc bảng điểm
+DROP POLICY IF EXISTS "Cho phep doc danh muc" ON public.study_categories;
+CREATE POLICY "Cho phep doc danh muc" ON public.study_categories FOR SELECT USING (true);
+
+DROP POLICY IF EXISTS "Cho phep doc chu de" ON public.study_topics;
+CREATE POLICY "Cho phep doc chu de" ON public.study_topics FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Cho phep quan ly chu de" ON public.study_topics;
+CREATE POLICY "Cho phep quan ly chu de" ON public.study_topics FOR ALL USING (true);
+
+DROP POLICY IF EXISTS "Cho phep doc bai hoc" ON public.lessons;
+CREATE POLICY "Cho phep doc bai hoc" ON public.lessons FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Cho phep quan ly bai hoc" ON public.lessons;
+CREATE POLICY "Cho phep quan ly bai hoc" ON public.lessons FOR ALL USING (true);
+
+DROP POLICY IF EXISTS "Cho phep doc bo de" ON public.quizzes;
+CREATE POLICY "Cho phep doc bo de" ON public.quizzes FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Cho phep quan ly bo de" ON public.quizzes;
+CREATE POLICY "Cho phep quan ly bo de" ON public.quizzes FOR ALL USING (true);
+
 DROP POLICY IF EXISTS "Cho phep doc ket qua lam bai" ON public.student_attempts;
-CREATE POLICY "Cho phep doc ket qua lam bai" ON public.student_attempts
-    FOR SELECT USING (true);
-
--- Cho phép học sinh gửi kết quả làm bài lên hệ thống
+CREATE POLICY "Cho phep doc ket qua lam bai" ON public.student_attempts FOR SELECT USING (true);
 DROP POLICY IF EXISTS "Cho phep them ket qua lam bai" ON public.student_attempts;
-CREATE POLICY "Cho phep them ket qua lam bai" ON public.student_attempts
-    FOR INSERT WITH CHECK (true);
-
--- Cho phép xóa kết quả (dành cho giáo viên quản trị)
-DROP POLICY IF EXISTS "Cho phep quan ly xoa ket qua" ON public.student_attempts;
-CREATE POLICY "Cho phep quan ly xoa ket qua" ON public.student_attempts
-    FOR DELETE USING (true);
-
--- Cho phép cập nhật kết quả
+CREATE POLICY "Cho phep them ket qua lam bai" ON public.student_attempts FOR INSERT WITH CHECK (true);
 DROP POLICY IF EXISTS "Cho phep sua ket qua" ON public.student_attempts;
-CREATE POLICY "Cho phep sua ket qua" ON public.student_attempts
-    FOR UPDATE USING (true);
+CREATE POLICY "Cho phep sua ket qua" ON public.student_attempts FOR UPDATE USING (true);
+DROP POLICY IF EXISTS "Cho phep quan ly xoa ket qua" ON public.student_attempts;
+CREATE POLICY "Cho phep quan ly xoa ket qua" ON public.student_attempts FOR DELETE USING (true);
 
--- Quyền cho bảng phòng học (quiz_rooms)
+DROP POLICY IF EXISTS "Cho phep doc chi tiet cau tra loi" ON public.student_answers;
+CREATE POLICY "Cho phep doc chi tiet cau tra loi" ON public.student_answers FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Cho phep them chi tiet cau tra loi" ON public.student_answers;
+CREATE POLICY "Cho phep them chi tiet cau tra loi" ON public.student_answers FOR INSERT WITH CHECK (true);
+
 DROP POLICY IF EXISTS "Cho phep doc danh sach phong" ON public.quiz_rooms;
-CREATE POLICY "Cho phep doc danh sach phong" ON public.quiz_rooms
-    FOR SELECT USING (true);
-
+CREATE POLICY "Cho phep doc danh sach phong" ON public.quiz_rooms FOR SELECT USING (true);
 DROP POLICY IF EXISTS "Cho phep them phong" ON public.quiz_rooms;
-CREATE POLICY "Cho phep them phong" ON public.quiz_rooms
-    FOR INSERT WITH CHECK (true);
-
+CREATE POLICY "Cho phep them phong" ON public.quiz_rooms FOR INSERT WITH CHECK (true);
 DROP POLICY IF EXISTS "Cho phep cap nhat phong" ON public.quiz_rooms;
-CREATE POLICY "Cho phep cap nhat phong" ON public.quiz_rooms
-    FOR ALL USING (true);
-
+CREATE POLICY "Cho phep cap nhat phong" ON public.quiz_rooms FOR ALL USING (true);
 DROP POLICY IF EXISTS "Cho phep xoa phong" ON public.quiz_rooms;
-CREATE POLICY "Cho phep xoa phong" ON public.quiz_rooms
-    FOR DELETE USING (true);
+CREATE POLICY "Cho phep xoa phong" ON public.quiz_rooms FOR DELETE USING (true);
 
--- Quyền đọc câu hỏi cho học sinh làm bài
 DROP POLICY IF EXISTS "Cho phep doc ngan hang cau hoi" ON public.quiz_questions;
-CREATE POLICY "Cho phep doc ngan hang cau hoi" ON public.quiz_questions
-    FOR SELECT USING (true);
-
--- Quyền quản lý câu hỏi (Thêm/Sửa/Xóa)
+CREATE POLICY "Cho phep doc ngan hang cau hoi" ON public.quiz_questions FOR SELECT USING (true);
 DROP POLICY IF EXISTS "Cho phep quan ly cau hoi" ON public.quiz_questions;
-CREATE POLICY "Cho phep quan ly cau hoi" ON public.quiz_questions
-    FOR ALL USING (true);
+CREATE POLICY "Cho phep quan ly cau hoi" ON public.quiz_questions FOR ALL USING (true);
 
--- Quyền đọc & cập nhật cài đặt
 DROP POLICY IF EXISTS "Cho phep doc cai dat" ON public.quiz_settings;
-CREATE POLICY "Cho phep doc cai dat" ON public.quiz_settings
-    FOR SELECT USING (true);
-
--- Cho phép cập nhật cài đặt
+CREATE POLICY "Cho phep doc cai dat" ON public.quiz_settings FOR SELECT USING (true);
 DROP POLICY IF EXISTS "Cho phep cap nhat cai dat" ON public.quiz_settings;
-CREATE POLICY "Cho phep cap nhat cai dat" ON public.quiz_settings
-    FOR ALL USING (true);
+CREATE POLICY "Cho phep cap nhat cai dat" ON public.quiz_settings FOR ALL USING (true);
 
--- 8. BẬT TÍNH NĂNG REALTIME (ĐỂ GIÁO VIÊN NHẬN ĐIỂM HỌC SINH TỨC THÌ QUA WEBSOCKET)
-DO $$
+-- 13. BẬT TÍNH NĂNG REALTIME (NHẬN ĐIỂM HỌC SINH TỨC THÌ QUA WEBSOCKET)
+DO \$\$
 BEGIN
     ALTER PUBLICATION supabase_realtime ADD TABLE public.student_attempts;
 EXCEPTION WHEN OTHERS THEN
     NULL;
-END $$;
+END \$\$;
 
-DO $$
+DO \$\$
 BEGIN
     ALTER PUBLICATION supabase_realtime ADD TABLE public.quiz_rooms;
 EXCEPTION WHEN OTHERS THEN
     NULL;
-END $$;`;
+END \$\$;
+`;
 
     function normalizeClassText(str) {
       return (str || '').trim().toLowerCase().replace(/\s+/g, '');
@@ -1909,8 +2309,14 @@ END $$;`;
           combined.set(k, v);
         }
       }
+      // Support clean pathname URLs like /room/121001 (supported by vercel.json rewrite)
+      let pathRoom = '';
+      const pathMatch = (window.location.pathname || '').match(/\/room\/([A-Za-z0-9_-]+)/i);
+      if (pathMatch && pathMatch[1]) {
+        pathRoom = pathMatch[1].trim();
+      }
       return {
-        room: (combined.get('room') || '').trim(),
+        room: (combined.get('room') || pathRoom || '').trim(),
         rid: (combined.get('rid') || '').trim(),
         rname: (combined.get('rname') || '').trim(),
         targetClass: (combined.get('class') || '').trim(),
@@ -2739,27 +3145,87 @@ GRANT ALL ON TABLE public.quiz_settings TO anon, authenticated;
       if (screenName === 'dashboard') loadDashboardOverview();
     }
 
+    // Render 4 Study Module Cards on Home
+    function renderModuleCards() {
+      const container = document.getElementById('moduleCardsContainer');
+      const allBtn = document.getElementById('moduleFilterAllBtn');
+      if (!container) return;
+
+      if (allBtn) {
+        allBtn.className = activeStudyModuleFilter === 'ALL'
+          ? 'px-3 py-1 rounded-full text-xs font-bold bg-quiz-purple text-white transition shadow-sm'
+          : 'px-3 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-600 hover:bg-slate-200 transition';
+      }
+
+      container.innerHTML = DEFAULT_MODULES.map(mod => {
+        const isActive = activeStudyModuleFilter === mod.code;
+        const count = sampleQuizzes.filter(q => (q.moduleType || 'LESSON') === mod.code).length;
+        return `
+          <button type="button" onclick="selectStudyModule('${mod.code}')" class="text-left p-4 rounded-2xl border-2 transition flex flex-col justify-between gap-2.5 ${isActive ? 'border-quiz-purple bg-purple-50/70 shadow-md ring-2 ring-quiz-purple/15' : 'border-slate-100 bg-white hover:border-purple-200 shadow-sm'}">
+            <div class="flex items-center justify-between w-full">
+              <div class="w-10 h-10 rounded-xl bg-gradient-to-tr ${mod.colorClass} text-white flex items-center justify-center shadow-sm">
+                <i class="fa-solid ${mod.icon}"></i>
+              </div>
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${mod.badgeClass}">${count} bộ đề</span>
+            </div>
+            <div>
+              <h4 class="font-extrabold text-sm text-slate-900 leading-snug">${escapeHtml(mod.name)}</h4>
+              <p class="text-[11px] text-slate-500 mt-0.5 leading-snug">${escapeHtml(mod.description)}</p>
+            </div>
+          </button>
+        `;
+      }).join('');
+    }
+
+    function selectStudyModule(moduleCode) {
+      activeStudyModuleFilter = moduleCode || 'ALL';
+      renderModuleCards();
+      renderQuizList();
+    }
+
     // Render Quizzes on Home
     function renderQuizList() {
+      renderModuleCards();
       const q = (document.getElementById('searchInput')?.value || '').toLowerCase();
       const container = document.getElementById('quizListContainer');
-      const filtered = sampleQuizzes.filter(item =>
-        item.title.toLowerCase().includes(q) ||
-        item.subject.toLowerCase().includes(q) ||
-        item.pinCode.includes(q)
-      );
+      const label = document.getElementById('activeModuleLabel');
 
-      container.innerHTML = filtered.map(item => `
+      if (label) {
+        if (activeStudyModuleFilter === 'ALL') {
+          label.innerHTML = `<i class="fa-solid fa-list text-quiz-purple"></i><span>Tất cả bài tập & đề ôn luyện (${sampleQuizzes.length})</span>`;
+        } else {
+          const meta = getModuleMeta(activeStudyModuleFilter);
+          label.innerHTML = `<i class="fa-solid ${meta.icon} text-quiz-purple"></i><span>Phân hệ: <strong>${escapeHtml(meta.name)}</strong></span>`;
+        }
+      }
+
+      const filtered = sampleQuizzes.filter(item => {
+        const modMatch = activeStudyModuleFilter === 'ALL' || (item.moduleType || 'LESSON') === activeStudyModuleFilter;
+        const searchMatch = !q ||
+          item.title.toLowerCase().includes(q) ||
+          item.subject.toLowerCase().includes(q) ||
+          (item.pinCode || '').includes(q);
+        return modMatch && searchMatch;
+      });
+
+      if (filtered.length === 0) {
+        container.innerHTML = `<div class="col-span-full text-center py-10 bg-white rounded-2xl border border-slate-100 text-slate-500 text-sm">Không tìm thấy bài tập phù hợp trong phân hệ này.</div>`;
+        return;
+      }
+
+      container.innerHTML = filtered.map(item => {
+        const modMeta = getModuleMeta(item.moduleType || 'LESSON');
+        return `
         <div class="bg-white rounded-2xl p-5 border border-slate-100 quiz-card-shadow flex flex-col justify-between space-y-4">
           <div class="space-y-2">
-            <div class="flex items-center justify-between">
-              <span class="px-2.5 py-1 rounded-md bg-purple-50 text-quiz-purple text-xs font-bold">${item.subject}</span>
+            <div class="flex items-center justify-between gap-2">
+              <span class="px-2.5 py-1 rounded-md border text-[11px] font-bold ${modMeta.badgeClass}">${escapeHtml(modMeta.shortTitle)}</span>
               <span class="text-xs font-extrabold text-amber-600 bg-amber-50 px-2.5 py-0.5 rounded-md flex items-center gap-1">
-                <i class="fa-solid fa-key text-[10px]"></i> PIN: ${item.pinCode}
+                <i class="fa-solid fa-key text-[10px]"></i> PIN: ${escapeHtml(item.pinCode)}
               </span>
             </div>
-            <h3 class="font-bold text-base text-slate-900 leading-snug">${item.title}</h3>
-            <p class="text-xs text-slate-500">${item.description}</p>
+            <h3 class="font-bold text-base text-slate-900 leading-snug">${escapeHtml(item.title)}</h3>
+            <p class="text-xs text-slate-500">${escapeHtml(item.description)}</p>
           </div>
 
           <div class="pt-2 border-t border-slate-100 flex items-center justify-between">
@@ -2767,12 +3233,13 @@ GRANT ALL ON TABLE public.quiz_settings TO anon, authenticated;
               <span><i class="fa-regular fa-clock mr-1 text-quiz-blue"></i>${item.durationMinutes}p</span>
               <span><i class="fa-solid fa-circle-check mr-1 text-quiz-green"></i>${item.totalPoints} ý</span>
             </div>
-            <button onclick="openGuestJoinModal('${item.id}')" class="px-4 py-2 rounded-xl bg-quiz-purple hover:bg-quiz-darkPurple text-white text-xs font-bold transition">
+            <button onclick="openGuestJoinModal('${escapeHtml(item.id)}')" class="px-4 py-2 rounded-xl bg-quiz-purple hover:bg-quiz-darkPurple text-white text-xs font-bold transition">
               Làm bài
             </button>
           </div>
         </div>
-      `).join('');
+      `;
+      }).join('');
     }
 
     // Modal helpers
@@ -2783,10 +3250,27 @@ GRANT ALL ON TABLE public.quiz_settings TO anon, authenticated;
       document.getElementById(id).classList.add('hidden');
     }
 
+    function populateQuizSelects() {
+      const ids = ['guestQuizSelect', 'newRoomQuizSelect'];
+      ids.forEach(elId => {
+        const sel = document.getElementById(elId);
+        if (!sel) return;
+        const prev = sel.value;
+        sel.innerHTML = sampleQuizzes.map(q => {
+          const mod = getModuleMeta(q.moduleType || 'LESSON');
+          return `<option value="${escapeHtml(q.id)}">[${escapeHtml(mod.shortTitle)}] ${escapeHtml(q.title)}</option>`;
+        }).join('');
+        if (prev && sampleQuizzes.some(q => q.id === prev)) {
+          sel.value = prev;
+        }
+      });
+    }
+
     function openGuestJoinModal(quizId) {
       window.ACTIVE_JOIN_ROOM = null;
       const banner = document.getElementById('guestRoomInfoBanner');
       if (banner) banner.classList.add('hidden');
+      populateQuizSelects();
 
       const selectedId = quizId || 'bai-7-html';
       const selectEl = document.getElementById('guestQuizSelect');
@@ -2859,6 +3343,14 @@ GRANT ALL ON TABLE public.quiz_settings TO anon, authenticated;
       let questions = JSON.parse(JSON.stringify(getActiveQuestions()));
       if (mode === 'CHALLENGE') {
         questions = questions.sort(() => Math.random() - 0.5);
+        // Shuffle MCQ options while tracking optionOrder so grading maps back to original index accurately
+        questions.forEach(q => {
+          if (q.type === 'MCQ' && Array.isArray(q.options) && q.options.length > 1) {
+            const { shuffled, order } = shuffleArrayWithOrder(q.options);
+            q.options = shuffled;
+            q.optionOrder = order;
+          }
+        });
       }
 
       const activeRoom = window.ACTIVE_JOIN_ROOM || null;
@@ -2867,6 +3359,7 @@ GRANT ALL ON TABLE public.quiz_settings TO anon, authenticated;
       currentSession = {
         quizId: selectedQuiz.id,
         quizTitle: selectedQuiz.title,
+        moduleType: (activeRoom && activeRoom.moduleType) || selectedQuiz.moduleType || 'LESSON',
         studentName: name,
         className: className,
         roomId: activeRoom ? activeRoom.id : null,
@@ -2874,7 +3367,7 @@ GRANT ALL ON TABLE public.quiz_settings TO anon, authenticated;
         practiceMode: mode,
         questions: questions,
         currentIndex: 0,
-        selectedOptions: {},     // qId -> optIndex
+        selectedOptions: {},     // qId -> display optIndex (mapped via optionOrder if shuffled)
         trueFalseAnswers: {},    // qId -> {a: true, b: false...}
         isAnswerChecked: false,
         streak: 0,
@@ -3177,69 +3670,104 @@ GRANT ALL ON TABLE public.quiz_settings TO anon, authenticated;
       }
     }
 
-    // Submit Quiz & Grade
+    // Submit Quiz & Grade (Official THPT 2025 Scoring Engine + Idempotency Guard)
+    let isSubmittingQuiz = false;
+
     async function submitQuiz() {
+      if (isSubmittingQuiz || !currentSession) return;
+      isSubmittingQuiz = true;
       clearInterval(timerInterval);
-      const now = Date.now();
-      const durationSec = Math.max(1, Math.round((now - currentSession.startTime) / 1000));
 
-      // 26 evaluation points:
-      // 10 MCQs = 10 pts
-      // 4 contexts x 4 statements = 16 pts
-      let correctCount = 0;
-      const totalPoints = 26;
+      try {
+        const now = Date.now();
+        const durationSec = Math.max(1, Math.round((now - currentSession.startTime) / 1000));
+        const grade = gradeQuizAttempt(
+          currentSession.questions,
+          currentSession.selectedOptions,
+          currentSession.trueFalseAnswers
+        );
 
-      currentSession.questions.forEach(q => {
-        if (q.type === 'MCQ') {
-          if (currentSession.selectedOptions[q.id] === q.correctIndex) {
-            correctCount++;
-          }
-        } else {
-          const tfMap = currentSession.trueFalseAnswers[q.id] || {};
-          q.statements.forEach(st => {
-            if (tfMap[st.key] === st.isTrue) {
-              correctCount++;
+        const uniqueSuffix = Math.random().toString(36).slice(2, 7);
+        const attemptRecord = {
+          attemptId: `att-${now}-${uniqueSuffix}`,
+          quizId: currentSession.quizId || 'bai-7-html',
+          quizTitle: currentSession.quizTitle || 'Bài 7: HTML và Cấu Trúc Trang Web',
+          moduleType: currentSession.moduleType || 'LESSON',
+          studentName: currentSession.studentName,
+          className: currentSession.className,
+          roomId: currentSession.roomId || (window.ACTIVE_JOIN_ROOM && window.ACTIVE_JOIN_ROOM.id) || null,
+          roomCode: currentSession.roomCode || (window.ACTIVE_JOIN_ROOM && window.ACTIVE_JOIN_ROOM.roomCode) || null,
+          participationType: 'GUEST',
+          practiceMode: currentSession.practiceMode || 'INSTANT',
+          score: grade.normalizedScore,
+          rawScore: grade.rawScore,
+          maxScore: grade.maxScore,
+          normalizedScore: grade.normalizedScore,
+          mcqScore: grade.mcqScore,
+          tfScore: grade.tfScore,
+          correctCount: grade.correctCount,
+          incorrectCount: grade.incorrectCount,
+          totalPoints: grade.totalPoints,
+          accuracyRate: grade.accuracyRate,
+          durationSeconds: durationSec,
+          startedAt: currentSession.startTime,
+          submittedAt: now,
+          completionStatus: 'COMPLETED',
+          sessionData: {
+            ...currentSession,
+            gradingBreakdown: {
+              rawScore: grade.rawScore,
+              maxScore: grade.maxScore,
+              mcqScore: grade.mcqScore,
+              tfScore: grade.tfScore,
+              perQuestionResults: grade.perQuestionResults
             }
-          });
-        }
-      });
+          }
+        };
 
-      const scoreOutOf10 = Number(((correctCount / totalPoints) * 10).toFixed(1));
-      const accuracyRate = Number(((correctCount / totalPoints) * 100).toFixed(1));
+        await saveAttempt(attemptRecord);
+        lastCompletedAttempt = attemptRecord;
 
-      const attemptRecord = {
-        attemptId: 'att-' + Date.now(),
-        quizId: currentSession.quizId || 'bai-7-html',
-        quizTitle: currentSession.quizTitle || 'Bài 7: HTML và Cấu Trúc Trang Web',
-        studentName: currentSession.studentName,
-        className: currentSession.className,
-        roomId: currentSession.roomId || (window.ACTIVE_JOIN_ROOM && window.ACTIVE_JOIN_ROOM.id) || null,
-        roomCode: currentSession.roomCode || (window.ACTIVE_JOIN_ROOM && window.ACTIVE_JOIN_ROOM.roomCode) || null,
-        participationType: 'GUEST',
-        practiceMode: currentSession.practiceMode || 'INSTANT',
-        score: scoreOutOf10,
-        correctCount: correctCount,
-        totalPoints: totalPoints,
-        accuracyRate: accuracyRate,
-        durationSeconds: durationSec,
-        submittedAt: now,
-        sessionData: currentSession
-      };
-
-      await saveAttempt(attemptRecord);
-      lastCompletedAttempt = attemptRecord;
-
-      playSound('streak');
-      showResultScreen(attemptRecord);
+        playSound('streak');
+        showResultScreen(attemptRecord);
+      } finally {
+        isSubmittingQuiz = false;
+      }
     }
 
     // Display Result Screen
     function showResultScreen(att) {
       document.getElementById('resultStudentInfo').innerText = `${att.studentName} • Lớp ${att.className}`;
-      document.getElementById('resultScore').innerText = att.score;
+      document.getElementById('resultScore').innerText = Number(att.score).toFixed(2);
+
+      const rawEl = document.getElementById('resultRawScoreText');
+      if (rawEl) {
+        if (att.rawScore !== undefined && att.maxScore !== undefined) {
+          rawEl.innerText = `Điểm gốc THPT: ${Number(att.rawScore).toFixed(2)} / ${Number(att.maxScore).toFixed(2)} đ (MCQ: ${Number(att.mcqScore || 0).toFixed(2)} • Đ/S: ${Number(att.tfScore || 0).toFixed(2)})`;
+        } else {
+          rawEl.innerText = `Thang điểm chuẩn quy đổi 10.0`;
+        }
+      }
+
       document.getElementById('resultPointsBadge').innerText = `Đạt ${att.correctCount} / ${att.totalPoints} ý đánh giá (${att.accuracyRate}%)`;
       document.getElementById('metricCorrect').innerText = att.correctCount;
-      document.getElementById('metricIncorrect').innerText = att.totalPoints - att.correctCount;
+      document.getElementById('metricIncorrect').innerText = Math.max(0, att.totalPoints - att.correctCount);
+
+      const gradeMeta = getGradeClassification(att.score);
+      const gradeEl = document.getElementById('metricGradeLabel');
+      if (gradeEl) {
+        gradeEl.innerText = gradeMeta.label;
+      }
+
+      const syncBanner = document.getElementById('resultCloudSyncBanner');
+      if (syncBanner) {
+        syncBanner.classList.remove('hidden');
+        if (DatabaseService.isOnline && !att._pendingSync) {
+          syncBanner.innerHTML = `<i class="fa-solid fa-cloud-check text-emerald-300"></i><span>Đã đồng bộ Supabase Cloud</span>`;
+        } else {
+          syncBanner.innerHTML = `<i class="fa-solid fa-triangle-exclamation text-amber-300"></i><span>Đã lưu tạm trên máy (Chưa đồng bộ Cloud)</span>`;
+        }
+      }
 
       const m = Math.floor(att.durationSeconds / 60);
       const s = att.durationSeconds % 60;
@@ -4029,6 +4557,7 @@ GRANT ALL ON TABLE public.quiz_settings TO anon, authenticated;
     }
 
     function openCreateRoomModal() {
+      populateQuizSelects();
       document.getElementById('newRoomClassName').value = '';
       document.getElementById('newRoomName').value = '';
       document.getElementById('newRoomQuizSelect').value = 'bai-7-html';
@@ -4146,20 +4675,25 @@ GRANT ALL ON TABLE public.quiz_settings TO anon, authenticated;
               <!-- Top Badges -->
               <div class="flex items-center justify-between gap-2">
                 <span class="px-3 py-1 rounded-full text-xs font-black bg-gradient-to-r from-quiz-purple to-indigo-600 text-white shadow-sm">
-                  LỚP ${room.className}
+                  LỚP ${escapeHtml(room.className)}
                 </span>
-                <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 flex items-center gap-1">
-                  <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                  <span>Supabase Cloud: Đã kết nối</span>
-                </span>
+                ${DatabaseService.isOnline
+                  ? `<span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-200 flex items-center gap-1">
+                      <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                      <span>Cloud: Đã kết nối</span>
+                    </span>`
+                  : `<span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200 flex items-center gap-1">
+                      <span class="w-1.5 h-1.5 rounded-full bg-slate-400"></span>
+                      <span>Chế độ Offline</span>
+                    </span>`}
               </div>
 
               <!-- Room Title & Quiz -->
               <div>
-                <h4 class="font-extrabold text-sm sm:text-base text-slate-900 line-clamp-1">${room.name}</h4>
+                <h4 class="font-extrabold text-sm sm:text-base text-slate-900 line-clamp-1">${escapeHtml(room.name)}</h4>
                 <p class="text-xs text-slate-500 mt-0.5 flex items-center gap-1">
                   <i class="fa-solid fa-book-open text-quiz-purple text-[11px]"></i>
-                  <span class="line-clamp-1">${room.quizTitle}</span>
+                  <span class="line-clamp-1">${escapeHtml(room.quizTitle)}</span>
                 </p>
               </div>
 
@@ -4233,7 +4767,10 @@ GRANT ALL ON TABLE public.quiz_settings TO anon, authenticated;
       const room = rooms.find(r => r.id === roomId);
       if (!room) return;
       const link = getRoomShareableLink(room);
-      copyToClipboard(link, `Đã sao chép Link Phòng Lớp ${room.className}! Học sinh bấm vào link sẽ tự động ở trạng thái 'Supabase Cloud: Đã kết nối'.`);
+      const statusMsg = DatabaseService.isOnline
+        ? `Đã sao chép Link Phòng Lớp ${room.className}!`
+        : `Đã sao chép Link Phòng Lớp ${room.className} (Lưu ý: hãy cấu hình Supabase Cloud để đồng bộ đa thiết bị).`;
+      copyToClipboard(link, statusMsg);
     }
 
     async function deleteRoom(roomId) {
@@ -4395,6 +4932,54 @@ GRANT ALL ON TABLE public.quiz_settings TO anon, authenticated;
       }
     }
 
+    function buildExportRows(attempts, roomOverride = null) {
+      return attempts.map((a, i) => {
+        const cls = getGradeClassification(a.score).label;
+        const rawScore = a.rawScore !== undefined ? a.rawScore : (a.sessionData?.gradingBreakdown?.rawScore ?? '');
+        const maxScore = a.maxScore !== undefined ? a.maxScore : (a.sessionData?.gradingBreakdown?.maxScore ?? '');
+        return {
+          'STT': i + 1,
+          'Họ và tên': a.studentName || '',
+          'Lớp': a.className || '',
+          'Mã phòng': (roomOverride && roomOverride.roomCode) || a.roomCode || '',
+          'Chế độ': a.practiceMode || a.participationType || 'GUEST',
+          'Điểm quy đổi (/10)': Number(a.score || 0),
+          'Điểm gốc THPT': rawScore,
+          'Điểm tối đa': maxScore,
+          'Xếp loại': cls,
+          'Số ý đúng': a.correctCount || 0,
+          'Tổng ý': a.totalPoints || 26,
+          'Tỷ lệ (%)': a.accuracyRate || 0,
+          'Thời gian (giây)': a.durationSeconds || 0,
+          'Ngày nộp': new Date(a.submittedAt).toLocaleString('vi-VN')
+        };
+      });
+    }
+
+    function downloadRowsAsExcelOrCsv(rows, baseFilename, sheetName = 'BangDiem') {
+      if (window.XLSX && typeof window.XLSX.utils?.json_to_sheet === 'function') {
+        const ws = window.XLSX.utils.json_to_sheet(rows);
+        const wb = window.XLSX.utils.book_new();
+        window.XLSX.utils.book_append_sheet(wb, ws, sheetName);
+        window.XLSX.writeFile(wb, `${baseFilename}.xlsx`);
+        return 'xlsx';
+      }
+      const headers = rows.length > 0 ? Object.keys(rows[0]) : ['STT', 'Họ và tên', 'Lớp', 'Điểm quy đổi (/10)'];
+      const esc = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      let csv = headers.map(esc).join(',') + '\n';
+      rows.forEach(r => { csv += headers.map(h => esc(r[h])).join(',') + '\n'; });
+      const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.setAttribute('href', url);
+      link.setAttribute('download', `${baseFilename}.csv`);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      return 'csv';
+    }
+
     async function exportClassRoomCsv(roomId) {
       const rooms = DatabaseService.getLocalRooms();
       const room = rooms.find(r => r.id === roomId);
@@ -4402,27 +4987,14 @@ GRANT ALL ON TABLE public.quiz_settings TO anon, authenticated;
 
       const allAttempts = await DatabaseService.getAttempts(true);
       const attempts = allAttempts.filter(a => doesAttemptBelongToRoom(a, room));
-
-      let csv = 'STT,Họ và tên,Lớp,Mã Phòng,Chế độ làm bài,Điểm số (/10),Số câu đúng,Tổng số câu,Tỷ lệ (%),Thời gian làm bài (giây),Ngày nộp\n';
-      attempts.forEach((a, i) => {
-        const d = new Date(a.submittedAt).toLocaleString('vi-VN');
-        csv += `${i + 1},"${a.studentName}","${a.className}","${room.roomCode}","${a.practiceMode || 'GUEST'}",${a.score},${a.correctCount},${a.totalPoints || 26},${a.accuracyRate},${a.durationSeconds},"${d}"\n`;
-      });
-
-      // Add UTF-8 BOM so Excel opens Vietnamese characters cleanly
-      const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.setAttribute('href', url);
-      link.setAttribute('download', `Bang_diem_Lop_${room.className}_Phong_${room.roomCode}.csv`);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      showToast(`✅ Đã xuất bảng điểm Lớp ${room.className} thành công!`);
+      const rows = buildExportRows(attempts, room);
+      const ext = downloadRowsAsExcelOrCsv(rows, `Bang_diem_Lop_${room.className}_Phong_${room.roomCode}`, `Lop_${room.className}`.slice(0, 31));
+      showToast(`✅ Đã xuất bảng điểm Lớp ${room.className} (.${ext}) thành công!`);
     }
 
     function openGuestJoinModalForRoom(room) {
       window.ACTIVE_JOIN_ROOM = room;
+      populateQuizSelects();
       const selectEl = document.getElementById('guestQuizSelect');
       if (selectEl) selectEl.value = room.quizId || 'bai-7-html';
 
@@ -4443,7 +5015,6 @@ GRANT ALL ON TABLE public.quiz_settings TO anon, authenticated;
       document.getElementById('guestJoinError').classList.add('hidden');
       openModal('modal-guest-join');
 
-      // Focus on name input for fast participation
       setTimeout(() => {
         const nameInput = document.getElementById('guestNameInput');
         if (nameInput) nameInput.focus();
@@ -4452,21 +5023,9 @@ GRANT ALL ON TABLE public.quiz_settings TO anon, authenticated;
 
     function exportCsvData() {
       const attempts = DatabaseService.getLocalAttempts();
-      let csv = 'STT,Họ và tên,Lớp,Hình thức,Điểm số (/10),Số câu đúng,Tổng số câu,Tỷ lệ (%),Thời gian (giây),Ngày nộp\n';
-      attempts.forEach((a, i) => {
-        const d = new Date(a.submittedAt).toLocaleString('vi-VN');
-        csv += `${i + 1},"${a.studentName}","${a.className}","${a.participationType}",${a.score},${a.correctCount},${a.totalPoints},${a.accuracyRate},${a.durationSeconds},"${d}"\n`;
-      });
-
-      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.setAttribute('href', url);
-      link.setAttribute('download', 'Bang_diem_Quiz_Smart.csv');
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      showToast('Đã xuất file bảng điểm thành công!');
+      const rows = buildExportRows(attempts);
+      const ext = downloadRowsAsExcelOrCsv(rows, 'Bang_diem_Quiz_Smart_12', 'BangDiem');
+      showToast(`Đã xuất file bảng điểm (.${ext}) thành công!`);
     }
 
     // Toast helper

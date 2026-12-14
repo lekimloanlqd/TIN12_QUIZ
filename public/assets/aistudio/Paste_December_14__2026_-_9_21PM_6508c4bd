@@ -1,0 +1,1484 @@
+# PROMPT TỔNG THỂ NÂNG CẤP WEBSITE QUIZ SMART – 12
+## Hệ thống ôn tập Tin học 12, quản lý phòng học, ngân hàng câu hỏi, chấm điểm và báo cáo
+
+---
+
+# PHẦN I. VAI TRÒ VÀ NHIỆM VỤ
+
+Bạn là chuyên gia Full-stack Developer, chuyên gia thiết kế nền tảng giáo dục trực tuyến, có ít nhất 15 năm kinh nghiệm phát triển các hệ thống học tập và kiểm tra trực tuyến tương tự Quizizz.
+
+Bạn thành thạo:
+- ReactJS, TypeScript, JavaScript, HTML5, CSS3.
+- Tailwind CSS và thiết kế giao diện Responsive.
+- Supabase, PostgreSQL, Supabase Authentication, Edge Functions, Realtime và Row Level Security (RLS).
+- GitHub, Vercel và triển khai ứng dụng thực tế.
+- Xử lý dữ liệu câu hỏi trắc nghiệm, câu hỏi đúng/sai, chấm điểm và thống kê kết quả.
+- Xử lý nội dung HTML, công thức, bảng biểu và mã nguồn trong câu hỏi.
+
+Nhiệm vụ của bạn là **kiểm tra, nâng cấp và hoàn thiện toàn bộ dự án QUIZ SMART – 12 hiện tại** thành một nền tảng ôn tập và kiểm tra trực tuyến dành cho học sinh THPT.
+
+Đây là dự án đang được phát triển và có thể đã có nhiều chức năng hoạt động ổn định.
+
+**NGUYÊN TẮC BẮT BUỘC:**
+1. Đọc và phân tích toàn bộ mã nguồn hiện tại trước khi chỉnh sửa.
+2. Giữ nguyên những chức năng đang hoạt động ổn định.
+3. Không tự ý viết lại toàn bộ dự án.
+4. Không xóa dữ liệu cũ, không tạo cơ sở dữ liệu mới thay thế khi chưa đánh giá ảnh hưởng.
+5. Ưu tiên tái sử dụng component, hàm xử lý, bảng dữ liệu và cấu trúc hiện có.
+6. Chỉ bổ sung hoặc chỉnh sửa những thành phần thực sự cần thiết.
+7. Không tạo giao diện minh họa thay cho chức năng thực tế.
+8. Không tuyên bố hoàn thành khi chưa kiểm thử chức năng thực tế.
+
+Tên hệ thống: **QUIZ SMART – 12**
+
+Thông điệp: **HỌC VUI – LUYỆN TẬP THÔNG MINH – CHINH PHỤC TRI THỨC**
+
+Đối tượng sử dụng: Giáo viên và học sinh THPT.
+
+---
+
+# PHẦN II. CÔNG NGHỆ VÀ KIẾN TRÚC HỆ THỐNG
+
+## 1. Công nghệ
+
+Tiếp tục sử dụng công nghệ hiện có của dự án. Nếu dự án đang sử dụng kiến trúc dưới đây thì giữ nguyên:
+
+- Frontend: ReactJS + TypeScript.
+- Giao diện: Tailwind CSS.
+- Backend: Supabase.
+- Database: PostgreSQL.
+- Authentication: Supabase Auth.
+- Xử lý nghiệp vụ bảo mật: Supabase Edge Functions.
+- Đồng bộ dữ liệu: Supabase Realtime.
+- Quản lý mã nguồn: GitHub.
+- Triển khai: Vercel.
+
+Không tự ý chuyển đổi công nghệ khi chưa có lý do kỹ thuật rõ ràng.
+
+## 2. Nguyên tắc lưu trữ dữ liệu
+
+Supabase là nguồn dữ liệu chính thức của hệ thống.
+
+Yêu cầu:
+- Dữ liệu bài tập được lưu trên cơ sở dữ liệu trực tuyến.
+- Ngân hàng câu hỏi được lưu lâu dài.
+- Thông tin lớp học và phòng học được lưu trên Supabase.
+- Mọi lượt làm bài của học sinh được lưu trên Supabase.
+- Điểm số và báo cáo được truy vấn từ dữ liệu thực tế.
+- Dữ liệu không bị mất khi tải lại trang.
+- Dữ liệu không bị mất khi đóng trình duyệt.
+- Dữ liệu không bị mất khi học sinh đổi thiết bị.
+- Dữ liệu không bị mất khi cập nhật mã nguồn trên GitHub.
+- Dữ liệu không bị mất khi Vercel triển khai phiên bản mới.
+
+Không sử dụng localStorage hoặc sessionStorage làm cơ sở dữ liệu chính.
+
+Có thể sử dụng localStorage hoặc IndexedDB để lưu trạng thái tạm thời, nhưng phải có cơ chế đồng bộ và xác nhận dữ liệu đã được lưu trên máy chủ.
+
+## 3. Bảo mật
+
+- Không để lộ Supabase Service Role Key.
+- Không đưa mật khẩu hoặc khóa bí mật vào mã nguồn frontend.
+- Không nhúng Supabase Service Role Key hoặc thông tin bí mật vào đường link chia sẻ.
+- Không vô hiệu hóa RLS để khắc phục lỗi truy cập.
+- Không cấp quyền đọc, sửa, xóa toàn bộ dữ liệu cho người dùng Guest.
+- Không cho học sinh truy cập dữ liệu của học sinh khác.
+- Không gửi đáp án đúng xuống trình duyệt trong chế độ kiểm tra trước khi nộp bài.
+- Các thao tác nhạy cảm phải được kiểm tra quyền ở phía máy chủ.
+
+Đường link chia sẻ chỉ chứa mã bài tập, mã phòng hoặc mã tham gia cần thiết. Thông tin cấu hình kết nối phải được quản lý bằng biến môi trường và cấu hình an toàn.
+
+---
+
+# PHẦN III. CẤU TRÚC TỔNG THỂ WEBSITE
+
+Website gồm hai khu vực chính:
+
+## 1. Khu vực học sinh
+
+Gồm các chức năng:
+- Trang chủ.
+- Tham gia bằng mã PIN.
+- Tham gia bằng đường link.
+- Đăng nhập tài khoản học sinh.
+- Ôn tập theo từng bài học.
+- Ôn tập kiểm tra định kỳ.
+- Ôn tập theo chủ đề thi tốt nghiệp THPT.
+- Luyện đề thi tốt nghiệp THPT.
+- Làm bài tập trong phòng học.
+- Xem kết quả và lịch sử làm bài.
+- Theo dõi tiến bộ học tập.
+
+## 2. Khu vực giáo viên
+
+Gồm các chức năng:
+- Tổng quan.
+- Quản lý ngân hàng câu hỏi.
+- Quản lý 4 phân hệ ôn tập.
+- Quản lý bài luyện tập.
+- Quản lý lớp học.
+- Quản lý phòng học theo lớp.
+- Tạo và chia sẻ bài tập.
+- Theo dõi học sinh đang làm bài.
+- Quản lý kết quả.
+- Báo cáo và thống kê.
+- Xuất dữ liệu Excel/CSV.
+- Quản lý tài khoản và phân quyền.
+
+Thiết kế giao diện rõ ràng, dễ sử dụng, không làm các khu vực trở nên quá phức tạp.
+
+---
+
+# PHẦN IV. XÂY DỰNG ĐẦY ĐỦ 4 PHÂN HỆ ÔN TẬP
+
+Đây là cấu trúc chức năng cốt lõi của QUIZ SMART – 12.
+
+Tạo giao diện 4 phân hệ riêng biệt, có thể truy cập từ trang chủ học sinh và được giáo viên quản lý độc lập.
+
+## PHÂN HỆ 1. ÔN TẬP THEO TỪNG BÀI HỌC
+
+Mục tiêu: Giúp học sinh ôn tập kiến thức Tin học 12 theo từng bài trong chương trình học.
+
+### 1. Giao diện học sinh
+
+Hiển thị danh sách bài học theo cấu trúc:
+- Chủ đề.
+- Chương.
+- Bài học.
+- Tên bộ câu hỏi.
+- Số lượng câu hỏi.
+- Mức độ: Nhận biết, Thông hiểu, Vận dụng, Vận dụng cao.
+
+Ví dụ:
+- Bài 1: Trí tuệ nhân tạo.
+- Bài 2: AI trong khoa học và đời sống.
+- Bài 3: Một số thiết bị mạng.
+- Bài 4: Giao thức mạng.
+- Bài 5: Chia sẻ tài nguyên trên mạng.
+- Bài 6: Giao tiếp và ứng xử trong môi trường số.
+
+Danh sách bài học thực tế phải được giáo viên cập nhật từ hệ thống quản trị, không cố định cứng trong mã nguồn.
+
+### 2. Chức năng
+
+Học sinh có thể:
+- Chọn bài học cần ôn tập.
+- Chọn bộ câu hỏi.
+- Chọn chế độ luyện tập.
+- Làm từng câu.
+- Làm toàn bộ bộ câu hỏi.
+- Xem giải thích sau khi trả lời.
+- Xem kết quả sau khi hoàn thành.
+- Làm lại bài nếu được phép.
+
+### 3. Quản lý của giáo viên
+
+Giáo viên có thể:
+- Tạo bài học.
+- Sửa tên bài học.
+- Thêm bộ câu hỏi.
+- Gắn bộ câu hỏi với bài học.
+- Tải câu hỏi từ Excel, CSV hoặc JSON.
+- Sao chép bộ câu hỏi.
+- Chỉnh sửa câu hỏi.
+- Xóa câu hỏi hoặc bộ câu hỏi.
+- Sắp xếp thứ tự bài học.
+
+---
+
+## PHÂN HỆ 2. ÔN TẬP KIỂM TRA ĐỊNH KỲ
+
+Mục tiêu: Giúp học sinh ôn tập và chuẩn bị cho các bài kiểm tra giữa kỳ, cuối kỳ.
+
+### 1. Phân loại
+
+Tạo các nhóm:
+- Ôn tập kiểm tra giữa học kỳ I.
+- Ôn tập kiểm tra cuối học kỳ I.
+- Ôn tập kiểm tra giữa học kỳ II.
+- Ôn tập kiểm tra cuối học kỳ II.
+- Các bài kiểm tra định kỳ khác do giáo viên tạo.
+
+### 2. Giao diện học sinh
+
+Hiển thị:
+- Tên bài kiểm tra.
+- Học kỳ.
+- Thời gian làm bài.
+- Số lượng câu hỏi.
+- Ngày giáo viên giao bài.
+- Trạng thái bài tập.
+- Nút BẮT ĐẦU ÔN TẬP.
+
+Học sinh được lựa chọn bài ôn tập phù hợp.
+
+### 3. Chế độ làm bài
+
+Hỗ trợ:
+- Luyện tập có phản hồi ngay.
+- Kiểm tra mô phỏng.
+- Thử thách có giới hạn thời gian.
+
+Giáo viên được phép cấu hình thời gian, số lần làm và thời điểm mở/đóng bài.
+
+---
+
+## PHÂN HỆ 3. ÔN TẬP THEO CÁC CHỦ ĐỀ ÔN THI TỐT NGHIỆP THPT
+
+Mục tiêu: Hệ thống hóa kiến thức và hỗ trợ học sinh ôn tập theo các chủ đề thi tốt nghiệp THPT.
+
+### 1. Cấu trúc
+
+Giáo viên có thể tạo các chủ đề như:
+- Chủ đề A.
+- Chủ đề B.
+- Chủ đề C.
+- Chủ đề D.
+- Các chủ đề bổ sung.
+
+Tên và số lượng chủ đề do giáo viên chủ động thiết lập.
+
+### 2. Chức năng
+
+Mỗi chủ đề có thể chứa nhiều bộ câu hỏi.
+
+Học sinh có thể:
+- Chọn chủ đề.
+- Chọn bộ câu hỏi.
+- Luyện tập theo từng chủ đề.
+- Làm bài tổng hợp.
+- Xem kết quả theo từng chủ đề.
+- Theo dõi chủ đề còn yếu.
+- Luyện lại các câu đã trả lời sai.
+
+### 3. Báo cáo
+
+Thống kê:
+- Điểm trung bình từng chủ đề.
+- Tỷ lệ trả lời đúng.
+- Tỷ lệ trả lời sai.
+- Số câu đã hoàn thành.
+- Mức độ tiến bộ qua các lần làm.
+
+---
+
+## PHÂN HỆ 4. LUYỆN ĐỀ THI TỐT NGHIỆP THPT
+
+Mục tiêu: Tạo môi trường luyện đề mô phỏng bài thi.
+
+### 1. Quản lý đề thi
+
+Giáo viên có thể:
+- Tạo đề thi mới.
+- Nhập đề từ Excel, CSV hoặc JSON.
+- Chỉnh sửa đề.
+- Sao chép đề.
+- Xóa đề.
+- Thiết lập thời gian làm bài.
+- Thiết lập số lần được làm.
+- Thiết lập thời gian mở và đóng đề.
+- Thiết lập chế độ hiển thị đáp án.
+
+### 2. Giao diện học sinh
+
+Hiển thị:
+- Danh sách đề.
+- Tên đề.
+- Số câu hỏi.
+- Thời gian làm bài.
+- Trạng thái đề.
+- Nút BẮT ĐẦU LÀM ĐỀ.
+
+### 3. Trong quá trình làm bài
+
+- Hiển thị đồng hồ đếm ngược.
+- Hiển thị số câu hiện tại.
+- Hiển thị thanh tiến độ.
+- Cho phép chuyển câu.
+- Cho phép quay lại câu trước.
+- Lưu trạng thái trả lời theo từng câu.
+- Cảnh báo khi sắp hết thời gian.
+- Có xác nhận trước khi nộp bài.
+- Tự động xử lý nộp bài khi hết thời gian theo cấu hình.
+
+### 4. Sau khi nộp bài
+
+Hiển thị:
+- Điểm số.
+- Số câu đúng.
+- Số câu sai.
+- Tỷ lệ chính xác.
+- Thời gian làm bài.
+- Kết quả từng câu.
+- Đáp án đúng và giải thích theo thiết lập của giáo viên.
+
+Không hiển thị đáp án trong quá trình làm đề nếu giáo viên chọn chế độ kiểm tra.
+
+---
+
+# PHẦN V. NGÂN HÀNG CÂU HỎI TẬP TRUNG
+
+Đây là phân hệ quan trọng, cần xây dựng thống nhất để giáo viên không phải nhập một câu hỏi nhiều lần.
+
+## 1. Mục tiêu
+
+Tạo một ngân hàng câu hỏi tập trung dùng chung cho cả 4 phân hệ.
+
+Một câu hỏi có thể được sử dụng trong nhiều bộ câu hỏi, bài ôn tập hoặc đề thi mà không cần tạo bản sao không cần thiết.
+
+## 2. Phân loại câu hỏi
+
+Hỗ trợ ít nhất các loại sau:
+
+### A. Trắc nghiệm 4 lựa chọn
+
+- Một câu hỏi.
+- Bốn phương án A, B, C, D.
+- Chỉ có một đáp án đúng.
+- Có giải thích đáp án.
+- Có thể gắn mức độ nhận thức.
+- Có thể gắn bài học và chủ đề.
+
+### B. Trắc nghiệm đúng/sai
+
+Mỗi câu gồm 4 phát biểu:
+- a.
+- b.
+- c.
+- d.
+
+Mỗi phát biểu có hai lựa chọn Đúng hoặc Sai.
+
+Hỗ trợ chấm điểm theo quy định tại Phần VIII.
+
+### C. Câu hỏi có nội dung HTML
+
+Cho phép nhập và hiển thị:
+- Chữ đậm, chữ nghiêng, gạch chân.
+- Chỉ số trên, chỉ số dưới.
+- Danh sách.
+- Bảng.
+- Hình ảnh.
+- Đoạn mã HTML.
+- Đoạn mã lập trình.
+- Công thức và ký hiệu.
+
+### D. Câu hỏi có hình ảnh
+
+Hỗ trợ:
+- Tải ảnh lên.
+- Hiển thị ảnh trong câu hỏi.
+- Hiển thị ảnh trong từng phương án.
+- Điều chỉnh kích thước ảnh.
+- Bảo đảm ảnh không bị vỡ trên điện thoại.
+
+## 3. Trường dữ liệu câu hỏi
+
+Mỗi câu hỏi cần có:
+- question_id.
+- Nội dung câu hỏi.
+- Loại câu hỏi.
+- Các phương án hoặc phát biểu.
+- Đáp án đúng.
+- Giải thích.
+- Mức độ nhận thức.
+- Chủ đề.
+- Bài học.
+- Nguồn câu hỏi nếu có.
+- Hình ảnh đính kèm.
+- Ngày tạo.
+- Ngày cập nhật.
+- Người tạo.
+
+## 4. Quản lý ngân hàng câu hỏi
+
+Giáo viên có thể:
+- Thêm câu hỏi.
+- Sửa câu hỏi.
+- Xóa câu hỏi.
+- Sao chép câu hỏi.
+- Tìm kiếm câu hỏi.
+- Lọc theo bài học.
+- Lọc theo chủ đề.
+- Lọc theo mức độ.
+- Lọc theo loại câu hỏi.
+- Xem trước câu hỏi.
+- Chọn nhiều câu hỏi để đưa vào một bộ đề.
+- Kiểm tra câu hỏi trùng lặp.
+
+## 5. Nhập và xuất dữ liệu
+
+Hỗ trợ nhập:
+- Excel (.xlsx).
+- CSV.
+- JSON.
+
+Hỗ trợ xuất:
+- Excel.
+- CSV.
+- JSON.
+
+Khi nhập dữ liệu:
+- Kiểm tra cấu trúc tệp.
+- Kiểm tra loại câu hỏi.
+- Kiểm tra số lượng phương án.
+- Kiểm tra đáp án đúng.
+- Báo lỗi tại từng dòng.
+- Cho phép xem trước trước khi lưu.
+- Không tự ý ghi đè câu hỏi cũ.
+- Có cơ chế phát hiện trùng lặp.
+
+Cung cấp mẫu tệp nhập liệu và hướng dẫn định dạng dữ liệu.
+
+---
+
+# PHẦN VI. QUẢN LÝ PHÒNG HỌC THEO LỚP
+
+Đây là chức năng quan trọng cần được ưu tiên kiểm tra và hoàn thiện.
+
+Mục tiêu: Giáo viên tạo phòng học cho từng lớp, giao bài và theo dõi kết quả học sinh trong đúng phòng đó.
+
+## 1. Tab quản lý phòng học
+
+Trong bảng điều khiển giáo viên, tạo tab:
+
+**PHÒNG HỌC & ĐIỂM THEO LỚP**
+
+Hiển thị danh sách phòng học với các thông tin:
+- Tên phòng.
+- Tên lớp.
+- Mã PIN.
+- Bài tập được giao.
+- Thời gian làm bài.
+- Ngày tạo.
+- Trạng thái.
+- Số học sinh đã nộp bài.
+- Nút xem báo cáo.
+
+## 2. Tạo phòng học
+
+Giáo viên nhấn nút TẠO PHÒNG MỚI.
+
+Biểu mẫu gồm:
+- Tên lớp.
+- Tên phòng hoặc buổi kiểm tra.
+- Chọn phân hệ ôn tập.
+- Chọn bài tập hoặc đề thi.
+- Mã PIN gồm 6 chữ số.
+- Thời gian làm bài.
+- Thời gian bắt đầu.
+- Thời gian kết thúc.
+- Số lần được làm bài.
+- Chế độ luyện tập hoặc kiểm tra.
+- Lời dặn của giáo viên.
+
+Cho phép:
+- Tự động sinh PIN.
+- Giáo viên tự nhập PIN.
+- Kiểm tra PIN không bị trùng với phòng đang hoạt động.
+- Chỉnh sửa thông tin phòng.
+- Đóng phòng.
+- Mở lại phòng.
+- Sao chép phòng.
+
+## 3. Tạo đường link riêng cho phòng
+
+Mỗi phòng có một đường link riêng.
+
+Ví dụ:
+
+`https://ten-website.vercel.app/room/121001`
+
+Hoặc sử dụng cấu trúc URL phù hợp với kiến trúc dự án.
+
+Khi học sinh truy cập link:
+- Tự động nhận diện đúng phòng.
+- Tự động nhận diện đúng bài tập.
+- Hiển thị đúng tên lớp.
+- Hiển thị đúng thời gian làm bài.
+- Không yêu cầu học sinh cấu hình Supabase.
+- Không yêu cầu học sinh đăng nhập nếu phòng cho phép Guest Mode.
+
+Giáo viên có nút:
+- SAO CHÉP LINK.
+- SAO CHÉP MÃ PIN.
+- CHIA SẺ BÀI TẬP.
+
+## 4. Tham gia bằng mã PIN
+
+Tại trang chủ có chức năng:
+
+**THAM GIA BẰNG MÃ PIN**
+
+Học sinh nhập mã 6 chữ số.
+
+Hệ thống:
+1. Kiểm tra mã PIN trên Supabase.
+2. Xác định phòng hợp lệ.
+3. Kiểm tra trạng thái phòng.
+4. Kiểm tra thời gian được phép tham gia.
+5. Xác định bài tập được giao.
+6. Chuyển học sinh đến màn hình nhập thông tin.
+7. Bắt đầu lượt làm bài.
+
+Nếu PIN không hợp lệ, hiển thị thông báo rõ ràng.
+
+Không lấy dữ liệu phòng chỉ từ localStorage.
+
+## 5. Tham gia phòng bằng Guest Mode
+
+Học sinh không cần đăng nhập.
+
+Biểu mẫu:
+- Họ và tên: bắt buộc.
+- Lớp: tự động điền theo phòng.
+- Có thể cho phép chỉnh sửa lớp nếu giáo viên thiết lập.
+- Nút BẮT ĐẦU LÀM BÀI.
+
+Không yêu cầu email hoặc mật khẩu.
+
+Sau khi bắt đầu:
+- Tạo attempt_id duy nhất.
+- Gắn attempt với quiz_id.
+- Gắn attempt với room_id.
+- Gắn attempt với room_code.
+- Gắn thông tin lớp.
+- Gắn thông tin học sinh.
+- Ghi nhận thời gian bắt đầu.
+
+**BẮT BUỘC: Mọi lượt làm bài trong phòng phải được gắn đúng room_id và room_code từ lúc khởi tạo đến khi nộp bài.**
+
+Không được để room_id hoặc room_code bị mất khi học sinh chuyển trang, tải lại trang hoặc làm lại bài theo quyền cho phép.
+
+## 6. Quy trình lưu bài trong phòng
+
+Khi học sinh nộp bài:
+1. Kiểm tra attempt_id.
+2. Kiểm tra quiz_id.
+3. Kiểm tra room_id.
+4. Kiểm tra room_code.
+5. Kiểm tra trạng thái phòng.
+6. Kiểm tra lượt làm bài có hợp lệ hay không.
+7. Chấm điểm ở phía máy chủ.
+8. Lưu kết quả vào Supabase.
+9. Ghi nhận thời điểm nộp.
+10. Xác nhận lưu thành công.
+11. Cập nhật báo cáo của phòng.
+
+Nếu không lưu thành công:
+- Không hiển thị thông báo đã nộp thành công.
+- Thông báo rõ nguyên nhân.
+- Cho phép gửi lại một cách an toàn.
+- Không tạo nhiều kết quả trùng lặp.
+
+**Mỗi lượt làm bài chỉ có một kết quả nộp chính thức.**
+
+Nếu học sinh được phép làm lại, phải tạo attempt_id mới.
+
+## 7. Kiểm tra tính chính xác của phòng
+
+Bắt buộc xây dựng logic xác định một bài làm có thuộc phòng hay không.
+
+Điều kiện tối thiểu:
+- attempt.room_id trùng room.id.
+- attempt.room_code trùng mã phòng nếu có sử dụng mã phòng.
+- attempt.quiz_id trùng quiz_id được giao trong phòng.
+- Trạng thái attempt hợp lệ.
+- Lớp học được ghi nhận đúng theo cấu hình phòng.
+
+Không chỉ dựa vào tên lớp hoặc tên học sinh để xác định bài làm thuộc phòng.
+
+## 8. Báo cáo theo từng phòng
+
+Mỗi phòng có nút:
+
+**BÁO CÁO ĐIỂM**
+
+Hiển thị:
+- Tổng số học sinh đã tham gia.
+- Số học sinh đã nộp bài.
+- Số học sinh chưa nộp.
+- Điểm trung bình.
+- Điểm cao nhất.
+- Điểm thấp nhất.
+- Tỷ lệ trả lời đúng trung bình.
+- Thời gian làm bài trung bình.
+
+Bảng điểm gồm:
+- STT.
+- Họ và tên.
+- Lớp.
+- Hình thức tham gia.
+- Tên bài tập.
+- Điểm số.
+- Số câu đúng.
+- Số câu sai.
+- Thời gian làm bài.
+- Thời điểm nộp.
+- Trạng thái.
+
+Có thể:
+- Tìm kiếm theo tên.
+- Lọc theo trạng thái.
+- Sắp xếp theo điểm.
+- Xem chi tiết từng bài làm.
+- Xuất Excel/CSV.
+
+## 9. Cập nhật theo thời gian thực
+
+Sử dụng Supabase Realtime nếu dự án hỗ trợ.
+
+Khi học sinh nộp bài:
+- Số học sinh đã nộp được cập nhật.
+- Điểm trung bình được tính lại.
+- Bảng điểm được cập nhật.
+- Trạng thái phòng được cập nhật.
+
+Không phụ thuộc hoàn toàn vào dữ liệu đang hiển thị trong trình duyệt.
+
+Nếu Realtime mất kết nối, cần có cơ chế tải lại dữ liệu từ database.
+
+---
+
+# PHẦN VII. QUẢN LÝ HỌC SINH VÀ HÌNH THỨC THAM GIA
+
+Hệ thống hỗ trợ hai hình thức.
+
+## 1. Học sinh đăng nhập tài khoản
+
+Học sinh có thể:
+- Đăng ký hoặc đăng nhập.
+- Xem các bài tập được giao.
+- Làm bài.
+- Xem kết quả cá nhân.
+- Xem lịch sử làm bài.
+- Theo dõi tiến bộ.
+
+Mỗi tài khoản chỉ được xem dữ liệu của chính mình.
+
+## 2. Học sinh không cần đăng nhập (Guest Mode)
+
+Học sinh chỉ cần:
+- Mở link hoặc nhập PIN.
+- Nhập họ tên.
+- Nhập hoặc xác nhận lớp.
+- Làm bài.
+- Nộp bài.
+
+Dữ liệu Guest Mode vẫn phải được lưu trên Supabase.
+
+Mỗi lượt làm bài phải có mã định danh riêng.
+
+Không sử dụng họ tên làm khóa chính.
+
+Cho phép nhiều học sinh trùng tên mà không làm nhầm kết quả.
+
+## 3. Quản lý thống nhất
+
+Giáo viên có thể lọc kết quả theo:
+- Học sinh đăng nhập.
+- Học sinh Guest.
+- Lớp.
+- Phòng.
+- Bài tập.
+- Thời gian.
+- Điểm số.
+
+---
+
+# PHẦN VIII. HỆ THỐNG CHẤM ĐIỂM
+
+Đây là quy tắc chấm điểm bắt buộc phải thực hiện chính xác.
+
+## 1. Câu hỏi trắc nghiệm 4 lựa chọn
+
+Mỗi câu có 4 phương án A, B, C, D.
+
+Chỉ có một phương án đúng.
+
+Quy định:
+- Trả lời đúng: 0,25 điểm.
+- Trả lời sai: 0 điểm.
+- Không trả lời: 0 điểm.
+
+## 2. Câu hỏi trắc nghiệm đúng/sai
+
+Mỗi câu có 4 phát biểu a, b, c, d.
+
+Điểm tối đa của một câu là 1 điểm.
+
+| Số ý trả lời chính xác | Điểm |
+|---|---:|
+| 1 ý | 0,1 |
+| 2 ý | 0,25 |
+| 3 ý | 0,5 |
+| 4 ý | 1,0 |
+| 0 ý | 0 |
+
+Nếu không trả lời phát biểu nào thì không được điểm.
+
+Không chấm theo cách cộng điểm từng ý bằng nhau.
+
+Phải đếm chính xác số phát biểu được chọn đúng rồi áp dụng bảng điểm trên.
+
+## 3. Tính tổng điểm
+
+Tổng điểm bài làm được tính bằng tổng điểm các câu hỏi.
+
+Không tự ý thay đổi thang điểm.
+
+Do mỗi bài có thể có số lượng câu hỏi khác nhau, cần hỗ trợ cấu hình:
+- Tổng điểm tối đa theo cấu trúc đề.
+- Thang điểm hiển thị.
+- Hệ số quy đổi về thang điểm 10 nếu giáo viên bật tùy chọn.
+
+Công thức quy đổi về thang điểm 10:
+
+Điểm thang 10 = (Điểm thực tế / Tổng điểm tối đa) × 10.
+
+Nếu giáo viên không bật quy đổi, hiển thị điểm theo tổng điểm thực tế.
+
+## 4. Yêu cầu kỹ thuật
+
+- Chấm điểm phía máy chủ.
+- Không nhận điểm do trình duyệt tự gửi lên.
+- Lưu chi tiết kết quả từng câu.
+- Lưu điểm từng câu.
+- Lưu tổng điểm.
+- Lưu số câu đúng.
+- Lưu số câu sai.
+- Lưu tỷ lệ chính xác.
+- Lưu thời gian làm bài.
+
+Phải bảo đảm kết quả trên giao diện học sinh và báo cáo giáo viên giống nhau.
+
+## 5. Kiểm thử chấm điểm
+
+Tạo bộ kiểm thử tự động cho các trường hợp:
+- Trả lời đúng toàn bộ.
+- Trả lời sai toàn bộ.
+- Không trả lời.
+- Đúng 1 ý trong câu đúng/sai.
+- Đúng 2 ý trong câu đúng/sai.
+- Đúng 3 ý trong câu đúng/sai.
+- Đúng cả 4 ý.
+- Trộn thứ tự câu hỏi.
+- Trộn thứ tự phương án.
+- Nộp bài khi hết thời gian.
+
+---
+
+# PHẦN IX. CÁC CHẾ ĐỘ LÀM BÀI
+
+Hệ thống hỗ trợ ba chế độ.
+
+## 1. Luyện tập từng câu
+
+- Hiển thị từng câu hỏi.
+- Học sinh chọn đáp án.
+- Có phản hồi đúng hoặc chưa chính xác.
+- Hiển thị đáp án đúng.
+- Hiển thị lời giải thích.
+- Có nút TIẾP TỤC.
+
+## 2. Kiểm tra
+
+- Hiển thị toàn bộ bài làm theo cấu hình.
+- Không hiển thị đáp án đúng trong quá trình làm.
+- Cho phép chuyển câu.
+- Cho phép quay lại.
+- Có đồng hồ nếu được thiết lập.
+- Nộp bài để xem kết quả.
+
+## 3. Thử thách
+
+- Trộn thứ tự câu hỏi.
+- Trộn thứ tự phương án.
+- Có thể giới hạn thời gian.
+- Chấm điểm sau khi hoàn thành.
+
+Khi trộn phương án, phải bảo đảm đáp án đúng được xác định theo mã phương án, không phụ thuộc vị trí hiển thị A, B, C, D.
+
+---
+
+# PHẦN X. BÁO CÁO VÀ THỐNG KÊ
+
+Xây dựng hệ thống báo cáo cho giáo viên.
+
+## 1. Báo cáo tổng quan
+
+Hiển thị:
+- Tổng số bài tập.
+- Tổng số câu hỏi.
+- Tổng số lớp.
+- Tổng số phòng học.
+- Tổng số học sinh tham gia.
+- Tổng số lượt làm bài.
+- Điểm trung bình.
+- Tỷ lệ hoàn thành.
+
+## 2. Báo cáo theo 4 phân hệ
+
+Giáo viên có thể xem:
+- Kết quả ôn tập theo từng bài học.
+- Kết quả kiểm tra định kỳ.
+- Kết quả ôn tập theo chủ đề.
+- Kết quả luyện đề tốt nghiệp THPT.
+
+Có bộ lọc theo lớp, học sinh, thời gian và bộ câu hỏi.
+
+## 3. Báo cáo theo lớp
+
+Hiển thị:
+- Số học sinh đã tham gia.
+- Số học sinh đã hoàn thành.
+- Số học sinh chưa hoàn thành.
+- Điểm trung bình.
+- Điểm cao nhất.
+- Điểm thấp nhất.
+- Tỷ lệ trả lời đúng.
+
+Phân loại kết quả theo các ngưỡng:
+- Giỏi: 8,0–10.
+- Khá: 6,5–dưới 8,0.
+- Trung bình: 5,0–dưới 6,5.
+- Chưa đạt: dưới 5,0.
+
+Chỉ áp dụng phân loại này khi điểm đã được quy đổi về thang 10.
+
+## 4. Báo cáo theo câu hỏi
+
+Thống kê:
+- Số học sinh trả lời đúng.
+- Số học sinh trả lời sai.
+- Tỷ lệ đúng.
+- Tỷ lệ sai.
+- Những câu có nhiều học sinh trả lời sai.
+
+Giúp giáo viên nhận diện nội dung học sinh còn hạn chế để điều chỉnh hoạt động dạy học.
+
+## 5. Báo cáo tiến bộ học tập
+
+Theo dõi kết quả qua nhiều lần làm bài:
+- Điểm từng lần.
+- Điểm trung bình.
+- Mức độ tiến bộ.
+- Các chủ đề học sinh đã hoàn thành.
+- Các chủ đề cần ôn tập thêm.
+
+## 6. Xuất báo cáo
+
+Hỗ trợ:
+- Xuất Excel.
+- Xuất CSV.
+- UTF-8 BOM để hạn chế lỗi font tiếng Việt khi mở bằng Excel.
+- Tên tệp rõ ràng.
+
+Ví dụ:
+
+`Bang_diem_Lop_12A1_QUIZ_SMART_12.xlsx`
+
+Dữ liệu xuất phải lấy từ Supabase, không lấy từ dữ liệu giả lập hoặc dữ liệu tạm trong trình duyệt.
+
+---
+
+# PHẦN XI. THIẾT KẾ GIAO DIỆN
+
+## 1. Phong cách chung
+
+Giao diện hiện đại, thân thiện, phù hợp học sinh THPT.
+
+Tham khảo phong cách Quizizz:
+- Màu sắc tươi sáng.
+- Thẻ chức năng rõ ràng.
+- Biểu tượng dễ nhận biết.
+- Bố cục trực quan.
+- Hiệu ứng nhẹ nhàng.
+- Không quá nhiều chi tiết gây rối.
+
+## 2. Trang chủ học sinh
+
+Có:
+- Logo QUIZ SMART – 12.
+- Thông điệp HỌC VUI – LUYỆN TẬP THÔNG MINH.
+- Nút đăng nhập.
+- Nút tham gia bằng PIN.
+- Bốn phân hệ ôn tập.
+- Danh sách bài tập được giao.
+- Tìm kiếm bài tập.
+
+## 3. Trang quản trị giáo viên
+
+Có menu:
+1. Tổng quan.
+2. Ngân hàng câu hỏi.
+3. Ôn tập theo bài học.
+4. Kiểm tra định kỳ.
+5. Ôn tập theo chủ đề.
+6. Luyện đề tốt nghiệp.
+7. Quản lý lớp học.
+8. Phòng học & Điểm theo lớp.
+9. Kết quả và báo cáo.
+10. Cài đặt.
+
+## 4. Giao diện điện thoại
+
+Bắt buộc Responsive:
+- Không tràn màn hình.
+- Không mất nút chức năng.
+- Nội dung dễ đọc.
+- Phương án trả lời dễ thao tác.
+- Bảng dữ liệu có thể cuộn ngang hoặc chuyển sang dạng thẻ.
+- Không làm mất dữ liệu khi xoay màn hình.
+
+## 5. Xử lý nội dung HTML
+
+Sử dụng một component thống nhất, ví dụ `RichTextRenderer`.
+
+Component phải:
+- Hiển thị đúng HTML hợp lệ.
+- Giữ nguyên nội dung tiếng Việt.
+- Hiển thị bảng và danh sách.
+- Hiển thị chỉ số trên, chỉ số dưới.
+- Hiển thị mã nguồn.
+- Giữ định dạng xuống dòng.
+
+Sử dụng thư viện làm sạch HTML như DOMPurify hoặc giải pháp tương đương.
+
+Không cho phép nội dung HTML không an toàn thực thi mã JavaScript.
+
+Áp dụng thống nhất cho:
+- Nội dung câu hỏi.
+- Phương án trả lời.
+- Phát biểu đúng/sai.
+- Giải thích.
+- Nội dung hướng dẫn.
+
+Không được tự ý xóa các thẻ HTML hợp lệ khiến nội dung câu hỏi biến mất.
+
+---
+
+# PHẦN XII. THIẾT KẾ CƠ SỞ DỮ LIỆU
+
+Trước tiên, kiểm tra toàn bộ schema hiện có.
+
+Nếu đã có bảng phù hợp, ưu tiên mở rộng và tái sử dụng.
+
+Không tạo bảng trùng lặp hoặc xóa dữ liệu hiện có.
+
+Cấu trúc dữ liệu cần hỗ trợ các nhóm sau:
+
+## 1. Tài khoản và lớp học
+
+- profiles: Thông tin tài khoản.
+- classes: Danh sách lớp.
+- class_members: Thành viên của lớp nếu cần.
+
+## 2. Ngân hàng câu hỏi
+
+- question_bank: Câu hỏi.
+- question_options: Phương án trả lời.
+- question_statements: Các phát biểu đúng/sai.
+- question_tags: Nhãn hoặc chủ đề.
+- question_media: Hình ảnh và tài nguyên đính kèm nếu cần.
+
+## 3. Quản lý 4 phân hệ
+
+- study_categories: Nhóm phân hệ.
+- study_topics: Chủ đề.
+- lessons: Bài học.
+- quizzes: Bộ câu hỏi và bài tập.
+- quiz_questions: Liên kết giữa bài tập và câu hỏi.
+- quiz_settings: Cấu hình bài tập.
+
+Cần bảo đảm một câu hỏi có thể được sử dụng trong nhiều bộ đề.
+
+## 4. Quản lý phòng học
+
+- quiz_rooms: Thông tin phòng.
+- room_participants: Thành viên tham gia phòng nếu cần.
+- room_assignments: Bài tập được giao cho phòng nếu cần.
+
+Các trường cần thiết trong quiz_rooms:
+- id.
+- room_code.
+- room_name.
+- class_id hoặc class_name.
+- quiz_id.
+- teacher_id.
+- duration.
+- start_time.
+- end_time.
+- max_attempts.
+- status.
+- created_at.
+- updated_at.
+
+Mã phòng phải có ràng buộc duy nhất phù hợp.
+
+## 5. Lưu kết quả
+
+- quiz_attempts: Lượt làm bài.
+- student_answers: Câu trả lời.
+- attempt_results: Kết quả tổng hợp nếu kiến trúc cần tách riêng.
+
+Các trường quan trọng của quiz_attempts:
+- id hoặc attempt_id.
+- quiz_id.
+- room_id.
+- room_code.
+- student_id.
+- student_name.
+- class_name.
+- participation_type.
+- started_at.
+- submitted_at.
+- score.
+- max_score.
+- normalized_score.
+- correct_count.
+- incorrect_count.
+- completion_status.
+- duration_seconds.
+
+Các trường của student_answers:
+- id.
+- attempt_id.
+- question_id.
+- selected_option_id hoặc dữ liệu trả lời đúng/sai.
+- is_correct.
+- awarded_score.
+- answered_at.
+
+Thiết lập khóa ngoại, chỉ mục và ràng buộc phù hợp.
+
+Đặc biệt:
+- attempt_id phải duy nhất.
+- Một lượt làm bài chỉ có một kết quả nộp chính thức.
+- Không ghi đè kết quả cũ khi học sinh làm lại.
+- Có thể truy vấn chính xác kết quả theo room_id.
+- Có thể truy vấn kết quả theo quiz_id, class_name và student_id.
+
+## 6. Migration và bảo toàn dữ liệu
+
+Nếu cần bổ sung cột hoặc bảng:
+- Kiểm tra schema hiện tại.
+- Viết migration có thể chạy an toàn.
+- Kiểm tra sự tồn tại của bảng và cột trước khi thêm.
+- Không xóa dữ liệu cũ.
+- Không tự ý đổi kiểu dữ liệu đang sử dụng.
+- Có phương án sao lưu trước khi thay đổi.
+- Kiểm tra khóa ngoại và chỉ mục sau migration.
+
+Không giả định bảng hiện tại đã có hoặc chưa có một cột nào. Phải kiểm tra thực tế.
+
+---
+
+# PHẦN XIII. PHÂN QUYỀN VÀ ROW LEVEL SECURITY
+
+Thiết lập RLS theo nguyên tắc quyền tối thiểu.
+
+## 1. Giáo viên
+
+Chỉ được:
+- Quản lý dữ liệu thuộc phạm vi được cấp quyền.
+- Tạo và quản lý bài tập.
+- Quản lý phòng học.
+- Xem kết quả thuộc lớp hoặc phòng được phân công.
+- Xuất dữ liệu được phép truy cập.
+
+## 2. Học sinh đăng nhập
+
+Chỉ được:
+- Xem bài tập được phép tham gia.
+- Tạo lượt làm bài hợp lệ.
+- Gửi câu trả lời.
+- Xem kết quả cá nhân theo cấu hình.
+
+Không được xem đáp án hoặc kết quả của người khác.
+
+## 3. Guest Mode
+
+Guest không có quyền truy cập trực tiếp toàn bộ dữ liệu.
+
+Mọi thao tác cần thiết phải được kiểm tra thông qua cơ chế tham gia hợp lệ.
+
+Sử dụng mã tham gia hoặc token có thời hạn, được máy chủ xác thực.
+
+Không cấp quyền đọc toàn bộ bảng student_attempts cho vai trò anon.
+
+Không cấp quyền sửa điểm hoặc thay đổi kết quả đã nộp.
+
+Không sử dụng Service Role Key ở trình duyệt.
+
+---
+
+# PHẦN XIV. CƠ CHẾ ĐỒNG BỘ VÀ CHỐNG MẤT DỮ LIỆU
+
+Đây là yêu cầu ưu tiên cao nhất.
+
+## 1. Khi bắt đầu làm bài
+
+Hệ thống phải tạo lượt làm bài trên Supabase hoặc thông qua API/Edge Function trước khi cho phép học sinh bắt đầu.
+
+Lưu:
+- attempt_id.
+- quiz_id.
+- room_id.
+- room_code.
+- student_name.
+- class_name.
+- participation_type.
+- started_at.
+
+Chỉ cho phép bắt đầu khi lượt làm bài được máy chủ xác nhận hợp lệ.
+
+## 2. Trong quá trình làm bài
+
+- Lưu trạng thái câu trả lời theo cơ chế phù hợp.
+- Khôi phục được bài đang làm trong phạm vi cho phép.
+- Không tạo nhiều attempt khi học sinh tải lại trang.
+- Không làm mất room_id.
+- Không làm mất room_code.
+- Không ghi đè câu trả lời mới bằng dữ liệu cũ.
+
+## 3. Khi nộp bài
+
+Sử dụng thao tác ghi dữ liệu có tính nhất quán.
+
+Có thể sử dụng Edge Function và transaction phù hợp để:
+- Kiểm tra lượt làm bài.
+- Kiểm tra quyền.
+- Chấm điểm.
+- Ghi câu trả lời.
+- Ghi kết quả.
+- Đánh dấu trạng thái đã nộp.
+
+Nếu thao tác thất bại, phải có phương án xử lý để không tạo kết quả nửa chừng.
+
+## 4. Chống gửi trùng
+
+Khi học sinh nhấn nộp bài nhiều lần:
+- Không tạo nhiều kết quả cho cùng một attempt.
+- Sử dụng attempt_id làm định danh.
+- Có cơ chế idempotency.
+- Chỉ một lần nộp được ghi nhận chính thức.
+
+## 5. Khi mất mạng
+
+- Thông báo mất kết nối.
+- Giữ trạng thái làm bài tạm thời.
+- Không báo đã lưu thành công khi chưa có xác nhận từ máy chủ.
+- Khi có mạng trở lại, thử đồng bộ an toàn.
+- Kiểm tra lại trạng thái attempt trước khi gửi.
+- Không gửi trùng kết quả.
+
+## 6. Trạng thái kết nối Cloud
+
+Chỉ hiển thị:
+
+**Supabase Cloud: Đã kết nối**
+
+khi có phản hồi thành công từ một phép kiểm tra thực tế.
+
+Nếu không kết nối:
+- Hiển thị Chưa kết nối.
+- Hiển thị trạng thái đang thử kết nối nếu phù hợp.
+- Có nút thử lại.
+
+Không được hard-code huy hiệu màu xanh hoặc tự tuyên bố kết nối thành công.
+
+---
+
+# PHẦN XV. QUẢN LÝ VÀ TRIỂN KHAI TRÊN GITHUB, VERCEL
+
+Tiếp tục hỗ trợ quy trình:
+
+Google AI Studio → GitHub → Vercel → Supabase.
+
+Yêu cầu:
+- Mã nguồn đầy đủ.
+- Có package.json.
+- Có .env.example.
+- Có README.md.
+- Có SQL schema và migration.
+- Có hướng dẫn cấu hình Supabase.
+- Có hướng dẫn thiết lập RLS.
+- Có Edge Functions nếu sử dụng.
+- Có hướng dẫn thiết lập biến môi trường trên Vercel.
+
+Không đưa khóa bí mật lên GitHub.
+
+Không sử dụng hệ thống tệp Vercel làm nơi lưu trữ dữ liệu lâu dài.
+
+Không tạo database mới mỗi lần deploy.
+
+Không làm mất dữ liệu khi cập nhật mã nguồn.
+
+---
+
+# PHẦN XVI. KIỂM THỬ VÀ NGHIỆM THU
+
+Không được chỉ kiểm tra giao diện.
+
+Phải kiểm thử chức năng thực tế.
+
+## 1. Kiểm thử 4 phân hệ
+
+- Tạo bài học.
+- Tạo bộ câu hỏi.
+- Gắn câu hỏi vào bài học.
+- Tạo bài kiểm tra định kỳ.
+- Tạo chủ đề ôn thi.
+- Tạo đề thi tốt nghiệp.
+- Học sinh truy cập và làm bài.
+- Giáo viên xem được kết quả.
+
+## 2. Kiểm thử ngân hàng câu hỏi
+
+- Thêm câu hỏi.
+- Sửa câu hỏi.
+- Xóa câu hỏi.
+- Nhập Excel.
+- Xuất Excel.
+- Nhập JSON.
+- Kiểm tra nội dung HTML.
+- Kiểm tra ảnh.
+- Kiểm tra đáp án.
+
+## 3. Kiểm thử phòng học
+
+Thực hiện quy trình thực tế:
+
+Bước 1: Giáo viên tạo phòng cho lớp 12A1.
+
+Bước 2: Chọn một bài tập trong ngân hàng câu hỏi.
+
+Bước 3: Tạo mã PIN và đường link.
+
+Bước 4: Mở đường link trên thiết bị học sinh.
+
+Bước 5: Nhập họ tên.
+
+Bước 6: Bắt đầu làm bài.
+
+Bước 7: Hoàn thành và nộp bài.
+
+Bước 8: Kiểm tra dữ liệu thực tế trên Supabase.
+
+Bước 9: Mở báo cáo phòng trên tài khoản giáo viên.
+
+Bước 10: Xác nhận kết quả xuất hiện đúng phòng 12A1.
+
+Lặp lại với:
+- Một lớp khác.
+- Một bài tập khác.
+- Học sinh đăng nhập.
+- Học sinh Guest.
+- Nhiều học sinh cùng nộp bài.
+
+Phải xác nhận kết quả không bị lẫn giữa các phòng.
+
+## 4. Kiểm thử lưu trữ
+
+- Tạo dữ liệu.
+- Tải lại trang.
+- Đóng trình duyệt.
+- Mở lại website.
+- Đăng xuất và đăng nhập.
+- Mở trên thiết bị khác.
+- Triển khai phiên bản mới trên Vercel.
+
+Dữ liệu đã được Supabase xác nhận lưu phải vẫn tồn tại.
+
+## 5. Kiểm thử bảo mật
+
+- Học sinh không truy cập trang giáo viên.
+- Học sinh không xem bài làm của người khác.
+- Guest không xem toàn bộ dữ liệu.
+- Không lấy được đáp án trong lúc kiểm tra.
+- Không thể tự sửa điểm.
+- Không thể gửi bài cho phòng không hợp lệ.
+- Không thể sử dụng lại attempt đã nộp để ghi đè kết quả.
+
+## 6. Kiểm thử giao diện
+
+- Máy tính.
+- Máy tính bảng.
+- Điện thoại.
+- Các trình duyệt phổ biến.
+- Kết nối mạng ổn định.
+- Kết nối mạng gián đoạn.
+
+---
+
+# PHẦN XVII. QUY TRÌNH THỰC HIỆN NÂNG CẤP
+
+Hãy thực hiện theo từng giai đoạn.
+
+## Giai đoạn 1: Kiểm tra dự án hiện tại
+
+- Đọc toàn bộ mã nguồn.
+- Xác định các chức năng đã hoạt động.
+- Xác định kiến trúc dữ liệu.
+- Xác định các bảng Supabase.
+- Xác định những chức năng còn thiếu.
+- Xác định lỗi hiện tại.
+
+Trước khi sửa, lập danh sách các thành phần sẽ giữ nguyên và các thành phần cần nâng cấp.
+
+## Giai đoạn 2: Nâng cấp cơ sở dữ liệu
+
+- Kiểm tra schema.
+- Kiểm tra các bảng.
+- Kiểm tra khóa ngoại.
+- Kiểm tra RLS.
+- Kiểm tra Edge Functions.
+- Bổ sung migration nếu cần.
+- Bảo toàn dữ liệu cũ.
+
+## Giai đoạn 3: Nâng cấp ngân hàng câu hỏi
+
+- Xây dựng quản lý câu hỏi tập trung.
+- Hoàn thiện nhập/xuất.
+- Hoàn thiện nội dung HTML.
+- Kiểm tra câu hỏi trắc nghiệm và đúng/sai.
+
+## Giai đoạn 4: Hoàn thiện 4 phân hệ
+
+- Ôn tập theo bài học.
+- Ôn tập kiểm tra định kỳ.
+- Ôn tập theo chủ đề.
+- Luyện đề tốt nghiệp.
+
+Bảo đảm cả 4 phân hệ sử dụng chung ngân hàng câu hỏi và hệ thống chấm điểm.
+
+## Giai đoạn 5: Hoàn thiện quản lý phòng học
+
+- Tạo phòng.
+- Tạo PIN.
+- Tạo link.
+- Tham gia phòng.
+- Lưu attempt.
+- Gắn room_id.
+- Gắn room_code.
+- Chấm điểm.
+- Cập nhật báo cáo.
+
+Đặc biệt kiểm tra kỹ lỗi học sinh làm bài nhưng dữ liệu không xuất hiện trong phòng.
+
+## Giai đoạn 6: Hoàn thiện báo cáo
+
+- Báo cáo theo học sinh.
+- Báo cáo theo lớp.
+- Báo cáo theo phòng.
+- Báo cáo theo bài tập.
+- Báo cáo theo phân hệ.
+- Xuất Excel/CSV.
+
+## Giai đoạn 7: Kiểm thử tổng thể
+
+Kiểm tra toàn bộ luồng từ giáo viên tạo bài đến học sinh làm bài, nộp bài và giáo viên xem báo cáo.
+
+Chỉ kết luận hoàn thành khi các luồng chính đã được kiểm thử.
+
+---
+
+# PHẦN XVIII. YÊU CẦU BÁO CÁO SAU KHI HOÀN THÀNH
+
+Sau khi thực hiện, hãy báo cáo rõ ràng theo các nội dung:
+
+## 1. Các chức năng đã giữ nguyên
+
+Liệt kê những chức năng cũ không bị thay đổi.
+
+## 2. Các chức năng đã nâng cấp
+
+Liệt kê:
+- Bốn phân hệ ôn tập.
+- Ngân hàng câu hỏi.
+- Quản lý phòng học.
+- Guest Mode.
+- Chấm điểm.
+- Báo cáo.
+- Xuất dữ liệu.
+
+## 3. Các tệp đã chỉnh sửa
+
+Liệt kê:
+- Tên tệp.
+- Chức năng.
+- Nội dung thay đổi.
+
+## 4. Cơ sở dữ liệu
+
+Báo cáo:
+- Các bảng được giữ nguyên.
+- Các bảng được bổ sung.
+- Các cột được bổ sung.
+- Các migration đã thực hiện.
+- Các chính sách RLS.
+- Các Edge Functions.
+
+## 5. Kết quả kiểm thử
+
+Lập bảng:
+
+| Chức năng | Kết quả | Ghi chú |
+|---|---|---|
+| 4 phân hệ ôn tập | Đã kiểm thử/Chưa kiểm thử | |
+| Ngân hàng câu hỏi | Đã kiểm thử/Chưa kiểm thử | |
+| Tạo phòng học | Đã kiểm thử/Chưa kiểm thử | |
+| Tham gia bằng PIN | Đã kiểm thử/Chưa kiểm thử | |
+| Guest Mode | Đã kiểm thử/Chưa kiểm thử | |
+| Lưu bài làm | Đã kiểm thử/Chưa kiểm thử | |
+| Gắn đúng phòng | Đã kiểm thử/Chưa kiểm thử | |
+| Chấm điểm | Đã kiểm thử/Chưa kiểm thử | |
+| Báo cáo lớp | Đã kiểm thử/Chưa kiểm thử | |
+| Xuất Excel | Đã kiểm thử/Chưa kiểm thử | |
+| Bảo mật RLS | Đã kiểm thử/Chưa kiểm thử | |
+| Responsive | Đã kiểm thử/Chưa kiểm thử | |
+
+Không đánh dấu đã kiểm thử nếu chưa thực hiện.
+
+## 6. Những nội dung giáo viên cần thực hiện
+
+Nếu có thao tác cần thực hiện trong Supabase hoặc Vercel, phải hướng dẫn từng bước cụ thể:
+- Mở mục nào.
+- Chọn chức năng nào.
+- Dán câu lệnh SQL nào.
+- Cấu hình biến môi trường nào.
+- Triển khai lại ra sao.
+
+Không yêu cầu giáo viên tự suy đoán các bước kỹ thuật.
+
+---
+
+# PHẦN XIX. NGUYÊN TẮC ƯU TIÊN CUỐI CÙNG
+
+Thứ tự ưu tiên khi nâng cấp:
+
+1. Không làm hỏng chức năng đang hoạt động ổn định.
+2. Bảo đảm dữ liệu được lưu lâu dài trên Supabase.
+3. Bảo đảm học sinh nộp bài được ghi nhận chính xác.
+4. Bảo đảm bài làm thuộc đúng phòng, đúng lớp và đúng bài tập.
+5. Hoàn thiện đầy đủ 4 phân hệ ôn tập.
+6. Hoàn thiện ngân hàng câu hỏi tập trung.
+7. Chấm điểm chính xác.
+8. Báo cáo chính xác và xuất được dữ liệu.
+9. Bảo mật tài khoản và dữ liệu học sinh.
+10. Giao diện thân thiện, dễ sử dụng trên máy tính và điện thoại.
+
+**YÊU CẦU THỰC HIỆN:**
+
+Hãy bắt đầu bằng việc phân tích dự án QUIZ SMART – 12 hiện tại.
+
+Không chỉ đưa ra bản thiết kế hoặc hướng dẫn chung chung. Hãy trực tiếp chỉnh sửa mã nguồn, bổ sung chức năng, kiểm tra cơ sở dữ liệu và kiểm thử các luồng nghiệp vụ trong phạm vi công cụ được cung cấp.
+
+Nếu cần thông tin kết nối Supabase, quyền truy cập hoặc thao tác mà bạn không thể tự thực hiện, hãy nêu rõ yêu cầu và hướng dẫn giáo viên thực hiện.
+
+Không tự tạo dữ liệu giả để báo cáo thành công.
+
+Không tự ý xóa hoặc thay đổi những chức năng đang ổn định.
+
+**MỤC TIÊU CUỐI CÙNG: XÂY DỰNG QUIZ SMART – 12 THÀNH MỘT HỆ THỐNG ÔN TẬP VÀ KIỂM TRA TIN HỌC 12 HOÀN CHỈNH, CÓ THỂ SỬ DỤNG THỰC TẾ TRONG NHÀ TRƯỜNG, DỮ LIỆU ĐƯỢC LƯU TRỮ LÂU DÀI, GIÁO VIÊN QUẢN LÝ THUẬN TIỆN VÀ HỌC SINH CÓ THỂ HỌC TẬP TRÊN MỌI THIẾT BỊ.**

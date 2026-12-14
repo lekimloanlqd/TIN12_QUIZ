@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
   <script src="https://cdn.jsdelivr.net/npm/dompurify@3.2.4/dist/purify.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <!-- __SUPABASE_ENV_SLOT__ -->
   <script>
@@ -458,6 +459,7 @@
     const TEACHER_MENU = [
       { id: 'overview', label: '1. Tổng quan', icon: 'fa-chart-pie' },
       { id: 'questions', label: '2. Ngân hàng câu hỏi', icon: 'fa-database' },
+      { id: 'parser', label: '★ Question Parser (Tự động)', icon: 'fa-wand-magic-sparkles' },
       { id: 'mod_lesson', label: '3. Ôn tập theo bài học', icon: 'fa-book-open' },
       { id: 'mod_periodic', label: '4. Kiểm tra định kỳ', icon: 'fa-clipboard-check' },
       { id: 'mod_topic', label: '5. Ôn tập theo chủ đề', icon: 'fa-layer-group' },
@@ -1622,6 +1624,7 @@ GRANT ALL ON TABLE public.study_categories, public.study_topics, public.lessons,
       const sec = State.teacherSection;
       if (sec === 'overview') return renderTOverview(el);
       if (sec === 'questions') return renderTQuestions(el);
+      if (sec === 'parser') return renderTParser(el);
       if (sec === 'mod_lesson') return renderTModule(el, 'LESSON');
       if (sec === 'mod_periodic') return renderTModule(el, 'PERIODIC');
       if (sec === 'mod_topic') return renderTModule(el, 'TOPIC');
@@ -1679,8 +1682,9 @@ GRANT ALL ON TABLE public.study_categories, public.study_topics, public.lessons,
         <div class="bg-white rounded-2xl border border-slate-200 p-5 flex flex-wrap items-center justify-between gap-3">
           <div><h2 class="text-xl font-extrabold text-slate-900">Ngân Hàng Câu Hỏi Tập Trung (${all.length})</h2><p class="text-xs text-slate-500">Dùng chung cho cả 4 phân hệ • Hỗ trợ HTML an toàn (DOMPurify), ảnh, Excel/CSV/JSON</p></div>
           <div class="flex flex-wrap gap-2">
+            <button type="button" onclick="openParserForBank()" class="px-3.5 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white font-bold text-xs shadow-sm"><i class="fa-solid fa-wand-magic-sparkles mr-1"></i>Question Parser (Word/Excel/Text)</button>
             <button type="button" onclick="openQuestionModal()" class="px-3.5 py-2 rounded-xl bg-brand-600 text-white font-bold text-xs"><i class="fa-solid fa-plus mr-1"></i>Thêm câu hỏi</button>
-            <label class="px-3.5 py-2 rounded-xl bg-indigo-50 text-brand-700 border border-indigo-200 font-bold text-xs cursor-pointer"><i class="fa-solid fa-file-import mr-1"></i>Nhập XLSX/CSV/JSON<input type="file" accept=".xlsx,.csv,.json" class="hidden" onchange="handleImportQuestions(event)"></label>
+            <label class="px-3.5 py-2 rounded-xl bg-indigo-50 text-brand-700 border border-indigo-200 font-bold text-xs cursor-pointer"><i class="fa-solid fa-file-import mr-1"></i>Nhập JSON/CSV<input type="file" accept=".xlsx,.csv,.json" class="hidden" onchange="handleImportQuestions(event)"></label>
             <button type="button" onclick="exportQuestionsExcel()" class="px-3.5 py-2 rounded-xl bg-emerald-600 text-white font-bold text-xs"><i class="fa-solid fa-file-excel mr-1"></i>Xuất Excel</button>
             <button type="button" onclick="exportQuestionsJson()" class="px-3.5 py-2 rounded-xl bg-slate-100 text-slate-700 font-bold text-xs"><i class="fa-solid fa-code mr-1"></i>JSON</button>
           </div>
@@ -1845,6 +1849,693 @@ GRANT ALL ON TABLE public.study_categories, public.study_topics, public.lessons,
       event.target.value = '';
     }
 
+    // ---------- QUESTION PARSER ENGINE & UI ----------
+    const QuestionParser = {
+      // Detect * marker ONLY in valid marker positions (never inside math expressions like "2 * 3 = 6")
+      detectStarAndStrip(rawText, keyChar) {
+        let text = String(rawText || '');
+        let starred = false;
+        // 1. Leading star before option key: "*A. text" or "* a) text"
+        const leadRe = new RegExp(`^\\s*\\*\\s*(${keyChar})\\s*[\\.\\)]\\s*`, 'i');
+        if (leadRe.test(text)) {
+          starred = true;
+          text = text.replace(leadRe, '');
+          return { starred, cleanText: text.replace(/\s+\*\s*$/, '').trim() };
+        }
+        // 2. Star between key and punctuation: "A*. text" or "a*) text"
+        const mid1Re = new RegExp(`^\\s*(${keyChar})\\s*\\*\\s*[\\.\\)]\\s*`, 'i');
+        if (mid1Re.test(text)) {
+          starred = true;
+          text = text.replace(mid1Re, '');
+          return { starred, cleanText: text.replace(/\s+\*\s*$/, '').trim() };
+        }
+        // 3. Star immediately after key punctuation: "A. * text" or "a) * text"
+        const mid2Re = new RegExp(`^\\s*(${keyChar})\\s*[\\.\\)]\\s*\\*\\s*`, 'i');
+        if (mid2Re.test(text)) {
+          starred = true;
+          text = text.replace(mid2Re, '');
+          return { starred, cleanText: text.replace(/\s+\*\s*$/, '').trim() };
+        }
+        // Strip regular prefix first
+        const normRe = new RegExp(`^\\s*(${keyChar})\\s*[\\.\\)]\\s*`, 'i');
+        text = text.replace(normRe, '');
+        // 4. Trailing standalone star at the end of option: "Nội dung *" (ignore math like "2 * 3")
+        if (/(?:^|\s)\*\s*$/.test(text) || /[^\s\d+\-×÷=*/(]\*\s*$/.test(text)) {
+          starred = true;
+          text = text.replace(/\s*\*\s*$/, '');
+        }
+        return { starred, cleanText: text.trim() };
+      },
+
+      // Check whether a rich line's option key letter or entire option body is underlined
+      isSegmentKeyOrBodyUnderlined(segments, keyChar) {
+        if (!Array.isArray(segments) || segments.length === 0) return false;
+        const nonEmpty = segments.filter(s => String(s.text || '').trim().length > 0);
+        if (nonEmpty.length === 0) return false;
+
+        // Case A: All non-empty runs of this option are underlined
+        if (nonEmpty.every(s => !!s.underlined)) return true;
+
+        // Case B: Check the specific run containing the leading option letter (e.g. "A", "C", "a", "c")
+        let seenLeading = '';
+        for (const seg of segments) {
+          const t = String(seg.text || '');
+          const combined = (seenLeading + t).trimStart();
+          const keyIdx = combined.search(new RegExp(`^\\*?\\s*(${keyChar})(?:\\s*\\*?\\s*[\\.\\)]|\\s*$)`, 'i'));
+          if (keyIdx === 0) {
+            // Find which segment actually holds keyChar
+            const letterInSeg = t.search(new RegExp(keyChar, 'i'));
+            if (letterInSeg >= 0 && seg.underlined) return true;
+          }
+          if (t.trim().length > 0 && seenLeading.length > 3) break;
+          seenLeading += t;
+        }
+        return false;
+      },
+
+      // Convert HTML pasted text (preserving <u>...</u>) into rich lines
+      htmlToRichLines(htmlStr) {
+        const lines = [];
+        if (!htmlStr) return lines;
+        const normalized = String(htmlStr)
+          .replace(/<\/(?:p|div|li|tr|h[1-6])>/gi, '\n')
+          .replace(/<br\s*\/?>/gi, '\n');
+        const rawLines = normalized.split(/\r?\n/);
+        for (const rLine of rawLines) {
+          const segments = [];
+          let underlined = false;
+          const tokenRe = /(<\/?u\b[^>]*>|<[^>]+>|[^<]+)/gi;
+          let m;
+          while ((m = tokenRe.exec(rLine)) !== null) {
+            const tok = m[1];
+            if (/^<u\b/i.test(tok)) { underlined = true; continue; }
+            if (/^<\/u>/i.test(tok)) { underlined = false; continue; }
+            if (/^<[^>]+>$/.test(tok)) { continue; }
+            const decoded = tok
+              .replace(/&nbsp;/g, ' ')
+              .replace(/&lt;/g, '<')
+              .replace(/&gt;/g, '>')
+              .replace(/&amp;/g, '&')
+              .replace(/&quot;/g, '"');
+            if (decoded) segments.push({ text: decoded, underlined });
+          }
+          const raw = segments.map(s => s.text).join('').trim();
+          if (raw) {
+            lines.push({
+              raw,
+              segments,
+              hasAnyUnderline: segments.some(s => s.underlined && s.text.trim().length > 0),
+              hasImage: /<img\b/i.test(rLine)
+            });
+          }
+        }
+        return lines;
+      },
+
+      plainTextToRichLines(text) {
+        return String(text || '')
+          .split(/\r?\n/)
+          .map(l => l.trimEnd())
+          .filter(l => l.trim().length > 0)
+          .map(raw => ({
+            raw: raw.trim(),
+            segments: [{ text: raw.trim(), underlined: false }],
+            hasAnyUnderline: false,
+            hasImage: false
+          }));
+      },
+
+      // Parse .docx directly from OOXML word/document.xml using JSZip + DOMParser
+      // Inspects every paragraph (<w:p>) and every run (<w:r>) for <w:rPr>/<w:u>
+      async parseDocxBuffer(arrayBuffer) {
+        if (!window.JSZip) throw new Error('Thiếu thư viện JSZip để đọc file .docx.');
+        const zip = await window.JSZip.loadAsync(arrayBuffer);
+        const docFile = zip.file('word/document.xml');
+        if (!docFile) throw new Error('Tệp .docx không hợp lệ (không tìm thấy word/document.xml).');
+        const xmlText = await docFile.async('text');
+        const xmlDoc = new DOMParser().parseFromString(xmlText, 'application/xml');
+        const parseErr = xmlDoc.getElementsByTagName('parsererror')[0];
+        if (parseErr) throw new Error('Không thể phân tích XML bên trong tệp Word.');
+
+        const W_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+        const getByLocal = (node, name) => {
+          const a = node.getElementsByTagNameNS(W_NS, name);
+          return a.length ? a : node.getElementsByTagName('w:' + name);
+        };
+
+        const paragraphs = Array.from(getByLocal(xmlDoc, 'p'));
+        const richLines = [];
+
+        paragraphs.forEach(p => {
+          const segments = [];
+          let hasImage = false;
+          const runs = Array.from(p.childNodes).filter(n => n.localName === 'r' || n.nodeName === 'w:r' || n.nodeName === 'w:hyperlink');
+
+          const processRun = (r) => {
+            if (getByLocal(r, 'drawing').length || getByLocal(r, 'pict').length) {
+              hasImage = true;
+            }
+            const rPr = getByLocal(r, 'rPr')[0];
+            let underlined = false;
+            if (rPr) {
+              const uTag = getByLocal(rPr, 'u')[0];
+              if (uTag) {
+                const uVal = uTag.getAttributeNS(W_NS, 'val') || uTag.getAttribute('w:val') || 'single';
+                underlined = uVal !== 'none';
+              }
+            }
+            const parts = [];
+            Array.from(r.childNodes).forEach(ch => {
+              if (ch.localName === 't' || ch.nodeName === 'w:t') parts.push(ch.textContent || '');
+              else if (ch.localName === 'tab' || ch.nodeName === 'w:tab') parts.push(' ');
+              else if (ch.localName === 'br' || ch.nodeName === 'w:br') parts.push('\n');
+            });
+            const text = parts.join('');
+            if (text) segments.push({ text, underlined });
+          };
+
+          runs.forEach(node => {
+            if (node.localName === 'hyperlink' || node.nodeName === 'w:hyperlink') {
+              Array.from(getByLocal(node, 'r')).forEach(processRun);
+            } else {
+              processRun(node);
+            }
+          });
+
+          // Split paragraphs containing embedded soft line breaks (\n)
+          let currentSegs = [];
+          const flush = () => {
+            const raw = currentSegs.map(s => s.text).join('').trim();
+            if (raw || hasImage) {
+              const finalRaw = raw || '[Hình ảnh đính kèm]';
+              richLines.push({
+                raw: finalRaw,
+                segments: currentSegs.length ? currentSegs : [{ text: finalRaw, underlined: false }],
+                hasAnyUnderline: currentSegs.some(s => s.underlined && s.text.trim().length > 0),
+                hasImage
+              });
+            }
+            currentSegs = [];
+            hasImage = false;
+          };
+
+          segments.forEach(seg => {
+            if (seg.text.includes('\n')) {
+              const pieces = seg.text.split('\n');
+              pieces.forEach((piece, idx) => {
+                if (piece) currentSegs.push({ text: piece, underlined: seg.underlined });
+                if (idx < pieces.length - 1) flush();
+              });
+            } else {
+              currentSegs.push(seg);
+            }
+          });
+          flush();
+        });
+
+        return richLines;
+      },
+
+      // Parse .xlsx with cellStyles:true to inspect cell.s.font.underline
+      parseXlsxBuffer(arrayBuffer) {
+        if (!window.XLSX) throw new Error('Thiếu thư viện SheetJS (XLSX).');
+        const wb = window.XLSX.read(arrayBuffer, { type: 'array', cellStyles: true });
+        const sheet = wb.Sheets[wb.SheetNames[0]];
+        const range = window.XLSX.utils.decode_range(sheet['!ref'] || 'A1:A1');
+        const richLines = [];
+        const tabularItems = [];
+
+        const readCell = (r, c) => {
+          const addr = window.XLSX.utils.encode_cell({ r, c });
+          const cell = sheet[addr];
+          if (!cell) return { text: '', underlined: false };
+          const text = String(cell.v ?? '').trim();
+          const underlined = Boolean(cell.s?.font?.underline);
+          return { text, underlined };
+        };
+
+        // Detect tabular format: header contains NoiDung/Question and A/B/C/D
+        const headerCells = [];
+        for (let c = range.s.c; c <= range.e.c; c++) headerCells.push(readCell(range.s.r, c).text.toLowerCase());
+        const isTabular = headerCells.some(h => /câu|nội dung|noidung|question/.test(h)) && headerCells.some(h => h === 'a' || /phương án a/.test(h));
+
+        if (isTabular) {
+          const idxQ = headerCells.findIndex(h => /câu|nội dung|noidung|question/.test(h));
+          const idxA = headerCells.findIndex(h => h === 'a' || /phương án a/.test(h));
+          const idxB = headerCells.findIndex(h => h === 'b' || /phương án b/.test(h));
+          const idxC = headerCells.findIndex(h => h === 'c' || /phương án c/.test(h));
+          const idxD = headerCells.findIndex(h => h === 'd' || /phương án d/.test(h));
+          const idxAns = headerCells.findIndex(h => /đáp án|dapand|dapan|answer/.test(h));
+
+          for (let r = range.s.r + 1; r <= range.e.r; r++) {
+            const qCell = readCell(r, idxQ);
+            if (!qCell.text) continue;
+            const opts = [
+              { key: 'A', cell: readCell(r, idxA) },
+              { key: 'B', cell: readCell(r, idxB) },
+              { key: 'C', cell: readCell(r, idxC) },
+              { key: 'D', cell: readCell(r, idxD) }
+            ];
+            const ansText = idxAns >= 0 ? readCell(r, idxAns).text.toUpperCase().trim() : '';
+            const marked = [];
+            const parsedOpts = opts.map(o => {
+              const starInfo = this.detectStarAndStrip(o.cell.text, o.key);
+              if (starInfo.starred || o.cell.underlined || ansText === o.key) marked.push(o.key);
+              return { key: o.key, text: starInfo.cleanText || o.cell.text };
+            });
+            const uniqueMarked = Array.from(new Set(marked));
+            tabularItems.push({
+              type: 'multiple_choice',
+              question: qCell.text,
+              options: parsedOpts,
+              correctAnswer: uniqueMarked.length === 1 ? uniqueMarked[0] : null,
+              status: uniqueMarked.length === 1 ? 'valid' : uniqueMarked.length > 1 ? 'error_multiple' : 'missing_answer',
+              warnings: uniqueMarked.length > 1 ? [`Nhiều đáp án được đánh dấu: ${uniqueMarked.join(', ')}`] : uniqueMarked.length === 0 ? ['CHƯA XÁC ĐỊNH ĐÁP ÁN'] : []
+            });
+          }
+          return { mode: 'tabular', items: tabularItems };
+        }
+
+        // Single-column quiz lines preserving underline per cell
+        for (let r = range.s.r; r <= range.e.r; r++) {
+          const segs = [];
+          for (let c = range.s.c; c <= range.e.c; c++) {
+            const cell = readCell(r, c);
+            if (cell.text) segs.push({ text: (segs.length ? ' ' : '') + cell.text, underlined: cell.underlined });
+          }
+          const raw = segs.map(s => s.text).join('').trim();
+          if (raw) richLines.push({ raw, segments: segs, hasAnyUnderline: segs.some(s => s.underlined), hasImage: false });
+        }
+        return { mode: 'lines', richLines };
+      },
+
+      // Split rich lines into question blocks & classify accurately
+      parseRichLines(richLines, options = {}) {
+        const confirmTf = Boolean(options.confirmTfConvention);
+        const blocks = [];
+        let cur = [];
+
+        const isNewQuestionHeader = (line) => /^(?:câu|bài|question)\s*\d+\s*[\.\:\)\-]?\s*/i.test(line.raw);
+        const isOptionLine = (line) => /^\s*\*?\s*[A-Da-d]\s*\*?\s*[\.\)]\s*/.test(line.raw);
+
+        for (const line of richLines) {
+          if (!line.raw.trim()) continue;
+          if (isNewQuestionHeader(line)) {
+            if (cur.length) blocks.push(cur);
+            cur = [line];
+          } else {
+            cur.push(line);
+          }
+        }
+        if (cur.length) blocks.push(cur);
+
+        return blocks.map(blk => this.parseSingleBlock(blk, confirmTf)).filter(Boolean);
+      },
+
+      parseSingleBlock(lines, confirmTf) {
+        const mcqRe = /^\s*\*?\s*([A-D])\s*\*?\s*[\.\)]\s*/;
+        const tfRe = /^\s*\*?\s*([a-d])\s*\*?\s*[\.\)]\s*/;
+
+        const qLines = [];
+        const optLines = [];
+        let hasImage = false;
+        let seenOption = false;
+
+        for (const line of lines) {
+          if (line.hasImage) hasImage = true;
+          const mUp = line.raw.match(mcqRe);
+          const mLo = line.raw.match(tfRe);
+          if (mUp || mLo) {
+            seenOption = true;
+            optLines.push({ keyRaw: (mUp ? mUp[1] : mLo[1]), delim: line.raw.match(/[\.\)]/)?.[0] || '.', line });
+          } else if (!seenOption) {
+            qLines.push(line.raw);
+          } else if (optLines.length > 0) {
+            // Continuation line belonging to previous option/statement (multi-line option)
+            const prev = optLines[optLines.length - 1];
+            prev.line = {
+              ...prev.line,
+              raw: prev.line.raw + '\n' + line.raw,
+              segments: [...prev.line.segments, { text: '\n' + line.raw, underlined: false }]
+            };
+          }
+        }
+
+        // Clean "Câu 1:" header prefix without altering content
+        const questionText = qLines
+          .join('\n')
+          .replace(/^(?:câu|bài|question)\s*\d+\s*[\.\:\)\-]?\s*/i, '')
+          .trim();
+
+        const upperKeys = optLines.filter(o => /[A-D]/.test(o.keyRaw)).map(o => o.keyRaw);
+        const lowerKeys = optLines.filter(o => /[a-d]/.test(o.keyRaw)).map(o => o.keyRaw);
+        const allParen = optLines.length === 4 && optLines.every(o => o.delim === ')');
+        const qLower = questionText.toLowerCase();
+        const looksLikeTfPrompt = /đúng\s*(?:hay|hoặc|\/)\s*sai|phát biểu|khẳng định|mệnh đề/.test(qLower);
+
+        const isMcq4 = upperKeys.length === 4 && ['A','B','C','D'].every(k => upperKeys.includes(k)) && !(looksLikeTfPrompt && allParen);
+        const isTf4 = lowerKeys.length === 4 && ['a','b','c','d'].every(k => lowerKeys.includes(k));
+
+        const warnings = [];
+        if (hasImage) warnings.push('Câu hỏi có hình ảnh trong Word (cần kiểm tra hoặc dán link ảnh nếu cần).');
+
+        if (isMcq4) {
+          const markedKeys = [];
+          const options = ['A','B','C','D'].map(k => {
+            const entry = optLines.find(o => o.keyRaw === k);
+            const starInfo = this.detectStarAndStrip(entry.line.raw, k);
+            const underlined = this.isSegmentKeyOrBodyUnderlined(entry.line.segments, k);
+            if (starInfo.starred || underlined) markedKeys.push(k);
+            return { key: k, text: starInfo.cleanText };
+          });
+
+          let status = 'valid';
+          let correctAnswer = null;
+          if (markedKeys.length === 1) {
+            correctAnswer = markedKeys[0];
+          } else if (markedKeys.length > 1) {
+            status = 'error_multiple';
+            warnings.push(`Có ${markedKeys.length} phương án được đánh dấu đúng (${markedKeys.join(', ')}). Chỉ được chọn 1!`);
+          } else {
+            status = 'missing_answer';
+            warnings.push('CHƯA XÁC ĐỊNH ĐÁP ÁN');
+          }
+          return { type: 'multiple_choice', question: questionText, options, correctAnswer, status, warnings };
+        }
+
+        if (isTf4) {
+          const markedKeys = [];
+          const statements = ['a','b','c','d'].map(k => {
+            const entry = optLines.find(o => o.keyRaw === k);
+            const starInfo = this.detectStarAndStrip(entry.line.raw, k);
+            const underlined = this.isSegmentKeyOrBodyUnderlined(entry.line.segments, k);
+            const isTrue = starInfo.starred || underlined;
+            if (isTrue) markedKeys.push(k);
+            return { key: k, text: starInfo.cleanText, answer: isTrue };
+          });
+
+          if (markedKeys.length === 0 && !confirmTf) {
+            warnings.push('CHƯA XÁC ĐỊNH ĐÁP ÁN (không thấy dấu * hoặc gạch chân)');
+            return {
+              type: 'true_false',
+              question: questionText,
+              statements: statements.map(s => ({ ...s, answer: null })),
+              status: 'missing_answer',
+              warnings
+            };
+          }
+          return { type: 'true_false', question: questionText, statements, status: 'valid', warnings };
+        }
+
+        return {
+          type: 'unclassified',
+          question: questionText || lines.map(l => l.raw).join('\n'),
+          options: optLines.map(o => ({ key: o.keyRaw, text: o.line.raw })),
+          correctAnswer: null,
+          status: 'unclassified',
+          warnings: ['Chưa phân loại được thành 4 phương án A-D hoặc 4 phát biểu a-d.']
+        };
+      }
+    };
+
+    State.parserItems = [];
+    State.parserTargetQuizContext = null; // { moduleCode, editId } when launched from Tạo bộ đề mới
+
+    function openParserForBank() {
+      State.parserTargetQuizContext = null;
+      State.teacherSection = 'parser';
+      renderTeacherNav();
+      renderTeacherPanel();
+    }
+
+    function openParserFromQuizModal(moduleCode, editId) {
+      State.parserTargetQuizContext = { moduleCode, editId: editId || null };
+      closeModal('modal-generic');
+      State.teacherSection = 'parser';
+      renderTeacherNav();
+      renderTeacherPanel();
+    }
+
+    function renderTParser(el) {
+      const items = State.parserItems || [];
+      const countValid = items.filter(x => x.status === 'valid').length;
+      const countMissing = items.filter(x => x.status === 'missing_answer').length;
+      const countErr = items.filter(x => x.status === 'error_multiple').length;
+      const countUn = items.filter(x => x.status === 'unclassified').length;
+
+      el.innerHTML = `
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 space-y-4 shadow-sm">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 class="text-xl font-extrabold text-slate-900 flex items-center gap-2"><i class="fa-solid fa-wand-magic-sparkles text-violet-600"></i> Question Parser – Nhận Diện &amp; Phân Tích Tự Động</h2>
+              <p class="text-xs text-slate-500">Hỗ trợ dán trực tiếp từ Word (giữ định dạng gạch chân), file Word (.docx XML Run/Underline), Excel (.xlsx), file .txt</p>
+            </div>
+            ${State.parserTargetQuizContext ? `<span class="px-3 py-1 rounded-full bg-indigo-50 text-brand-700 border border-indigo-200 text-xs font-bold">Đang gắn vào bộ đề mới (${escapeHtml(State.parserTargetQuizContext.moduleCode)})</span>` : ''}
+          </div>
+
+          <!-- Input Sources -->
+          <div class="grid md:grid-cols-2 gap-4">
+            <div class="space-y-2">
+              <label class="block text-xs font-bold text-slate-700">Cách 1: Tải lên tệp (.docx, .xlsx, .txt)</label>
+              <label class="flex flex-col items-center justify-center gap-2 p-5 rounded-2xl border-2 border-dashed border-indigo-200 bg-indigo-50/40 hover:bg-indigo-50 cursor-pointer transition text-center">
+                <i class="fa-solid fa-file-arrow-up text-2xl text-brand-600"></i>
+                <span class="text-xs font-bold text-brand-700">Chọn file Word (.docx), Excel (.xlsx) hoặc Text (.txt)</span>
+                <span class="text-[11px] text-slate-500">Tự động đọc Run &amp; gạch chân trong Word/Excel</span>
+                <input type="file" accept=".docx,.xlsx,.txt" class="hidden" onchange="handleParserFileUpload(event)">
+              </label>
+            </div>
+
+            <div class="space-y-2">
+              <label class="block text-xs font-bold text-slate-700">Cách 2: Dán nội dung trực tiếp (hỗ trợ cả * và <u>gạch chân</u>)</label>
+              <div id="parserPasteBox" contenteditable="true" data-placeholder="Dán câu hỏi từ Word hoặc gõ vào đây..." class="w-full h-32 p-3 rounded-2xl border border-slate-200 bg-white text-xs overflow-y-auto focus:outline-none focus:ring-2 focus:ring-brand-500 rich-content"></div>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <label class="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+              <input type="checkbox" id="parserConfirmTf" class="rounded text-brand-600">
+              <span>Xác nhận quy ước Đúng/Sai: các ý không đánh dấu (*) / gạch chân mặc định là <strong>Sai</strong></span>
+            </label>
+            <div class="flex flex-wrap gap-2">
+              <button type="button" onclick="loadParserDemoSample()" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold">Chèn ví dụ mẫu</button>
+              <button type="button" onclick="runParserFromPaste()" class="px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold shadow-sm"><i class="fa-solid fa-play mr-1"></i>Phân tích nội dung</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Summary KPI -->
+        ${items.length ? `
+        <div class="grid grid-cols-2 sm:grid-cols-5 gap-3 text-center">
+          <div class="bg-white p-3 rounded-2xl border border-slate-200"><div class="text-[11px] text-slate-500 font-semibold">Tổng số câu</div><div class="text-xl font-extrabold text-slate-900">${items.length}</div></div>
+          <div class="bg-emerald-50 p-3 rounded-2xl border border-emerald-200"><div class="text-[11px] text-emerald-700 font-semibold">Hợp lệ (Xanh)</div><div class="text-xl font-extrabold text-emerald-700">${countValid}</div></div>
+          <div class="bg-amber-50 p-3 rounded-2xl border border-amber-200"><div class="text-[11px] text-amber-800 font-semibold">Thiếu đáp án (Vàng)</div><div class="text-xl font-extrabold text-amber-700">${countMissing}</div></div>
+          <div class="bg-rose-50 p-3 rounded-2xl border border-rose-200"><div class="text-[11px] text-rose-700 font-semibold">Lỗi / Trùng (Đỏ)</div><div class="text-xl font-extrabold text-rose-700">${countErr}</div></div>
+          <div class="bg-slate-100 p-3 rounded-2xl border border-slate-200"><div class="text-[11px] text-slate-600 font-semibold">Chưa phân loại</div><div class="text-xl font-extrabold text-slate-700">${countUn}</div></div>
+        </div>
+
+        <!-- Review Table -->
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div class="p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 bg-slate-50">
+            <h3 class="font-extrabold text-sm text-slate-900">Bảng Kiểm Tra &amp; Chỉnh Sửa Trước Khi Lưu</h3>
+            <div class="flex flex-wrap gap-2">
+              <button type="button" onclick="State.parserItems=[];renderTeacherPanel();" class="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-600">Xóa danh sách</button>
+              <button type="button" onclick="confirmSaveParsedQuestions()" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm"><i class="fa-solid fa-check mr-1"></i>Xác nhận &amp; Lưu ${countValid} câu hợp lệ</button>
+            </div>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs min-w-[920px]">
+              <thead class="bg-slate-50 text-slate-500 font-bold border-b border-slate-200">
+                <tr>
+                  <th class="p-3 w-12">STT</th>
+                  <th class="p-3 w-64">Nội dung câu hỏi</th>
+                  <th class="p-3 w-36">Loại câu hỏi</th>
+                  <th class="p-3">Phương án / Phát biểu</th>
+                  <th class="p-3 w-40">Đáp án nhận diện</th>
+                  <th class="p-3 w-40">Trạng thái</th>
+                  <th class="p-3 w-16">Xóa</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100 align-top">
+                ${items.map((it, idx) => renderParserRow(it, idx)).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>` : `<div class="bg-white rounded-2xl border border-slate-200 p-10 text-center text-sm text-slate-500">Tải lên tệp Word/Excel/Text hoặc dán câu hỏi ở trên rồi nhấn <strong>Phân tích nội dung</strong>.</div>`}`;
+    }
+
+    function renderParserRow(it, idx) {
+      const badgeMap = {
+        valid: '<span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold text-[10px]">✓ Hợp lệ</span>',
+        error_multiple: '<span class="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 font-bold text-[10px]">✗ Nhiều đáp án đúng</span>',
+        missing_answer: '<span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-bold text-[10px]">! Chưa xác định ĐA</span>',
+        unclassified: '<span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200 font-bold text-[10px]">? Chưa phân loại</span>'
+      };
+
+      const optsHtml = it.type === 'multiple_choice'
+        ? (it.options || []).map((o, oi) => `<div class="flex items-center gap-1.5 mb-1"><span class="font-bold text-slate-600 w-4">${o.key}.</span><input value="${escapeHtml(o.text)}" onchange="State.parserItems[${idx}].options[${oi}].text=this.value" class="flex-1 px-2 py-1 rounded border border-slate-200 text-xs"></div>`).join('')
+        : it.type === 'true_false'
+          ? (it.statements || []).map((s, si) => `<div class="flex items-center gap-1.5 mb-1"><span class="font-bold text-slate-600 w-4">${s.key})</span><input value="${escapeHtml(s.text)}" onchange="State.parserItems[${idx}].statements[${si}].text=this.value" class="flex-1 px-2 py-1 rounded border border-slate-200 text-xs"><select onchange="updateParserTfAns(${idx},${si},this.value)" class="px-1.5 py-1 rounded border border-slate-200 text-[11px] font-bold bg-white"><option value="" ${s.answer===null?'selected':''}>?</option><option value="true" ${s.answer===true?'selected':''}>Đúng</option><option value="false" ${s.answer===false?'selected':''}>Sai</option></select></div>`).join('')
+          : `<div class="text-slate-500 italic">Không nhận diện đủ 4 ý</div>`;
+
+      const ansCtrl = it.type === 'multiple_choice'
+        ? `<select onchange="updateParserMcqAns(${idx},this.value)" class="w-full px-2 py-1.5 rounded-lg border border-slate-200 font-bold bg-white">
+            <option value="">-- Chọn ĐA --</option>
+            ${['A','B','C','D'].map(k => `<option value="${k}" ${it.correctAnswer===k?'selected':''}>${k}</option>`).join('')}
+          </select>`
+        : it.type === 'true_false'
+          ? `<div class="text-[11px] font-mono font-bold text-slate-700">${(it.statements||[]).map(s=>`${s.key}:${s.answer===true?'Đ':s.answer===false?'S':'?'}`).join(' ')}</div>`
+          : `<span class="text-slate-400">-</span>`;
+
+      return `<tr>
+        <td class="p-3 font-mono font-bold text-slate-500">${idx + 1}</td>
+        <td class="p-3"><textarea rows="2" onchange="State.parserItems[${idx}].question=this.value" class="w-full px-2 py-1 rounded border border-slate-200 text-xs">${escapeHtml(it.question || '')}</textarea>${(it.warnings||[]).length ? `<div class="text-[10px] text-amber-700 mt-1">${escapeHtml(it.warnings.join(' • '))}</div>` : ''}</td>
+        <td class="p-3">
+          <select onchange="switchParserItemType(${idx},this.value)" class="w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white font-semibold">
+            <option value="multiple_choice" ${it.type==='multiple_choice'?'selected':''}>MCQ (A-D)</option>
+            <option value="true_false" ${it.type==='true_false'?'selected':''}>Đúng/Sai (a-d)</option>
+            <option value="unclassified" ${it.type==='unclassified'?'selected':''}>Chưa phân loại</option>
+          </select>
+        </td>
+        <td class="p-3">${optsHtml}</td>
+        <td class="p-3">${ansCtrl}</td>
+        <td class="p-3">${badgeMap[it.status] || badgeMap.unclassified}</td>
+        <td class="p-3"><button type="button" onclick="State.parserItems.splice(${idx},1);renderTeacherPanel();" class="text-rose-600 font-bold hover:underline">Xóa</button></td>
+      </tr>`;
+    }
+
+    function updateParserMcqAns(idx, val) {
+      const it = State.parserItems[idx];
+      it.correctAnswer = val || null;
+      it.status = val ? 'valid' : 'missing_answer';
+      it.warnings = val ? [] : ['CHƯA XÁC ĐỊNH ĐÁP ÁN'];
+      renderTeacherPanel();
+    }
+
+    function updateParserTfAns(idx, si, val) {
+      const it = State.parserItems[idx];
+      it.statements[si].answer = val === '' ? null : val === 'true';
+      const allSet = it.statements.every(s => s.answer !== null);
+      it.status = allSet ? 'valid' : 'missing_answer';
+      it.warnings = allSet ? [] : ['CHƯA XÁC ĐỊNH ĐÁP ÁN'];
+      renderTeacherPanel();
+    }
+
+    function switchParserItemType(idx, newType) {
+      const it = State.parserItems[idx];
+      it.type = newType;
+      if (newType === 'multiple_choice') {
+        const src = it.options || (it.statements || []).map((s, i) => ({ key: ['A','B','C','D'][i], text: s.text }));
+        it.options = ['A','B','C','D'].map((k, i) => ({ key: k, text: src[i]?.text || '' }));
+        it.correctAnswer = null;
+        it.status = 'missing_answer';
+      } else if (newType === 'true_false') {
+        const src = it.statements || (it.options || []).map((o, i) => ({ key: ['a','b','c','d'][i], text: o.text }));
+        it.statements = ['a','b','c','d'].map((k, i) => ({ key: k, text: src[i]?.text || '', answer: null }));
+        it.status = 'missing_answer';
+      } else {
+        it.status = 'unclassified';
+      }
+      renderTeacherPanel();
+    }
+
+    function loadParserDemoSample() {
+      const box = document.getElementById('parserPasteBox');
+      if (!box) return;
+      box.innerHTML = `Câu 1: HTML là viết tắt của cụm từ nào?<br>*A. Hypertext Markup Language.<br>B. Hyperlink Text Management Language.<br>C. Hightext Markup Language.<br>D. Hypermedia Text Management Language.<br><br>Câu 2: Chọn phát biểu đúng/sai về thẻ HTML:<br>a) * Thẻ &lt;head&gt; chứa thông tin chung của trang web.<br>b) Thẻ &lt;head&gt; chứa nội dung văn bản hiển thị chính.<br>c) <u>&lt;body&gt;</u> là phần chứa nội dung chính của trang.<br>d) Trình duyệt không đọc tệp văn bản HTML.<br><br>Câu 3: Tính giá trị biểu thức 2 * 3 = ?<br>A. 4<br>B. 5<br>C*. 6<br>D. 8`;
+      showToast('Đã chèn dữ liệu mẫu. Nhấn "Phân tích nội dung" để kiểm tra!');
+    }
+
+    function runParserFromPaste() {
+      const box = document.getElementById('parserPasteBox');
+      const confirmTf = document.getElementById('parserConfirmTf')?.checked;
+      const html = box?.innerHTML || '';
+      const richLines = /<u\b/i.test(html) ? QuestionParser.htmlToRichLines(html) : QuestionParser.plainTextToRichLines(box?.innerText || '');
+      State.parserItems = QuestionParser.parseRichLines(richLines, { confirmTfConvention: confirmTf });
+      renderTeacherPanel();
+      showToast(`Đã phân tích ${State.parserItems.length} câu hỏi!`);
+    }
+
+    async function handleParserFileUpload(event) {
+      const file = event.target.files[0]; if (!file) return;
+      const ext = file.name.split('.').pop().toLowerCase();
+      const confirmTf = document.getElementById('parserConfirmTf')?.checked;
+      try {
+        if (ext === 'docx') {
+          const buf = await file.arrayBuffer();
+          const richLines = await QuestionParser.parseDocxBuffer(buf);
+          State.parserItems = QuestionParser.parseRichLines(richLines, { confirmTfConvention: confirmTf });
+        } else if (ext === 'xlsx') {
+          const buf = await file.arrayBuffer();
+          const res = QuestionParser.parseXlsxBuffer(buf);
+          State.parserItems = res.mode === 'tabular' ? res.items : QuestionParser.parseRichLines(res.richLines, { confirmTfConvention: confirmTf });
+        } else {
+          const txt = await file.text();
+          State.parserItems = QuestionParser.parseRichLines(QuestionParser.plainTextToRichLines(txt), { confirmTfConvention: confirmTf });
+        }
+        renderTeacherPanel();
+        showToast(`Đã phân tích ${State.parserItems.length} câu hỏi từ ${file.name}!`);
+      } catch (e) {
+        showToast('Lỗi đọc tệp: ' + e.message);
+      }
+      event.target.value = '';
+    }
+
+    async function confirmSaveParsedQuestions() {
+      const valid = (State.parserItems || []).filter(x => x.status === 'valid');
+      if (!valid.length) return showToast('Chưa có câu hỏi hợp lệ (màu xanh) để lưu!');
+
+      const list = Store.getQuestions();
+      let maxId = Math.max(0, ...list.map(x => Number(x.id) || 0));
+      const newIds = [];
+
+      for (const it of valid) {
+        maxId++;
+        let rec;
+        if (it.type === 'multiple_choice') {
+          const ci = ['A','B','C','D'].indexOf(it.correctAnswer);
+          rec = {
+            id: maxId, part: 1, type: 'MCQ', level: 'Thông hiểu',
+            moduleType: State.parserTargetQuizContext?.moduleCode || 'LESSON',
+            lessonId: 'bai-7-html', topicId: 'topic-f',
+            prompt: it.question,
+            options: it.options.map(o => `${o.key}. ${o.text}`),
+            correctIndex: ci >= 0 ? ci : 0,
+            explanation: '', statements: []
+          };
+        } else {
+          rec = {
+            id: maxId, part: 2, type: 'TF', level: 'Thông hiểu',
+            moduleType: State.parserTargetQuizContext?.moduleCode || 'LESSON',
+            lessonId: 'bai-7-html', topicId: 'topic-f',
+            prompt: it.question,
+            contextTitle: '', contextDesc: '',
+            options: [], correctIndex: null, explanation: '',
+            statements: it.statements.map(s => ({ key: s.key, level: 'Thông hiểu', text: s.text, isTrue: Boolean(s.answer), explanation: '' }))
+          };
+        }
+        list.push(rec);
+        newIds.push(maxId);
+        await Cloud.saveQuestion(rec);
+      }
+      Store.saveQuestions(list);
+      State.parserItems = [];
+
+      if (State.parserTargetQuizContext) {
+        const ctx = State.parserTargetQuizContext;
+        State.parserTargetQuizContext = null;
+        showToast(`Đã lưu ${newIds.length} câu vào ngân hàng & mở lại Tạo bộ đề!`);
+        State.teacherSection = ctx.moduleCode === 'PERIODIC' ? 'mod_periodic' : ctx.moduleCode === 'TOPIC' ? 'mod_topic' : ctx.moduleCode === 'GRADUATION' ? 'mod_grad' : 'mod_lesson';
+        renderTeacherNav();
+        renderTeacherPanel();
+        openQuizModal(ctx.moduleCode, ctx.editId, newIds);
+      } else {
+        showToast(`Đã lưu ${newIds.length} câu hỏi hợp lệ vào Ngân hàng câu hỏi!`);
+        State.teacherSection = 'questions';
+        renderTeacherNav();
+        renderTeacherPanel();
+      }
+    }
+
     // ---------- 3–6. FOUR MODULES MANAGER ----------
     function renderTModule(el, moduleCode) {
       const m = MODULES.find(x => x.code === moduleCode);
@@ -1871,19 +2562,33 @@ GRANT ALL ON TABLE public.study_categories, public.study_topics, public.lessons,
         </div>`;
     }
 
-    function openQuizModal(moduleCode, editId = null) {
+    function openQuizModal(moduleCode, editId = null, preselectIds = null) {
       const qz = editId ? Store.getQuizzes().find(x => x.id === editId) : null;
       const allQs = Store.getQuestions();
-      const selected = new Set((qz?.questionIds || allQs.map(x => x.id)).map(Number));
+      const baseIds = preselectIds && preselectIds.length
+        ? preselectIds
+        : (qz?.questionIds || allQs.map(x => x.id));
+      const selected = new Set(baseIds.map(Number));
       document.getElementById('genericModalTitle').textContent = qz ? 'Chỉnh sửa bộ đề' : 'Tạo bộ đề mới';
       document.getElementById('genericModalBody').innerHTML = `
-        <div><label class="font-bold block mb-1">Tên bộ đề *</label><input id="qzmTitle" value="${escapeHtml(qz?.title || '')}" class="w-full px-3 py-2 rounded-xl border border-slate-200"></div>
+        <div class="p-3 rounded-xl bg-violet-50 border border-violet-200 flex flex-wrap items-center justify-between gap-2">
+          <div class="text-xs text-violet-900"><strong>Nhập đề nhanh:</strong> Tự động nhận diện câu hỏi &amp; đáp án từ Word (.docx), Excel (.xlsx) hoặc dán văn bản.</div>
+          <button type="button" onclick="openParserFromQuizModal('${moduleCode}', ${editId ? `'${editId}'` : 'null'})" class="px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-[11px] font-bold flex items-center gap-1"><i class="fa-solid fa-wand-magic-sparkles"></i> Question Parser</button>
+        </div>
+        <div><label class="font-bold block mb-1">Tên bộ đề *</label><input id="qzmTitle" value="${escapeHtml(qz?.title || '')}" placeholder="Ví dụ: Đề ôn tập giữa HKI - Tin học 12" class="w-full px-3 py-2 rounded-xl border border-slate-200"></div>
         <div class="grid grid-cols-2 gap-3">
           <div><label class="font-bold block mb-1">Thời gian (phút)</label><input type="number" id="qzmDur" value="${qz?.durationMinutes || 20}" class="w-full px-3 py-2 rounded-xl border border-slate-200"></div>
           <div><label class="font-bold block mb-1">Mã PIN</label><input id="qzmPin" value="${escapeHtml(qz?.pinCode || String(Math.floor(100000 + Math.random()*900000)))}" class="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono"></div>
         </div>
         <div><label class="font-bold block mb-1">Mô tả</label><textarea id="qzmDesc" rows="2" class="w-full px-3 py-2 rounded-xl border border-slate-200">${escapeHtml(qz?.description || '')}</textarea></div>
-        <div><label class="font-bold block mb-1">Chọn câu hỏi từ Ngân hàng (${allQs.length})</label>
+        <div>
+          <div class="flex items-center justify-between mb-1">
+            <label class="font-bold">Chọn câu hỏi từ Ngân hàng (${allQs.length})</label>
+            <div class="flex gap-2 text-[11px] font-bold">
+              <button type="button" onclick="document.querySelectorAll('.qzm-chk').forEach(c=>c.checked=true)" class="text-brand-600 hover:underline">Chọn tất cả</button>
+              <button type="button" onclick="document.querySelectorAll('.qzm-chk').forEach(c=>c.checked=false)" class="text-slate-500 hover:underline">Bỏ chọn</button>
+            </div>
+          </div>
           <div class="max-h-48 overflow-y-auto border border-slate-200 rounded-xl p-2 space-y-1">
             ${allQs.map(q => `<label class="flex items-start gap-2 p-1.5 rounded hover:bg-slate-50 cursor-pointer"><input type="checkbox" class="qzm-chk mt-0.5" value="${q.id}" ${selected.has(Number(q.id)) ? 'checked' : ''}><span class="truncate"><strong>#${q.id}</strong> [${q.type}] ${escapeHtml(String(q.prompt).replace(/<[^>]+>/g,'').slice(0,90))}</span></label>`).join('')}
           </div>

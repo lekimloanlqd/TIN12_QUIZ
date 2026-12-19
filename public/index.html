@@ -44,18 +44,34 @@
       color: #0F172A;
       -webkit-tap-highlight-color: transparent;
     }
-    .rich-content { line-height: 1.65; }
-    .rich-content table { width: 100%; border-collapse: collapse; margin: 0.6rem 0; font-size: 0.875rem; }
-    .rich-content th, .rich-content td { border: 1px solid #CBD5E1; padding: 0.45rem 0.65rem; text-align: left; }
+    .rich-content { line-height: 1.65; word-break: break-word; overflow-x: auto; }
+    .rich-content p { margin: 0.25rem 0; }
+    .rich-content p:first-child { margin-top: 0; }
+    .rich-content p:last-child { margin-bottom: 0; }
+    .rich-content b, .rich-content strong { font-weight: 700; }
+    .rich-content i, .rich-content em { font-style: italic; }
+    .rich-content u { text-decoration: underline; text-underline-offset: 2px; }
+    .rich-content s, .rich-content del { text-decoration: line-through; }
+    .rich-content a { color: #4338CA; text-decoration: underline; text-underline-offset: 2px; }
+    .rich-content h1 { font-size: 1.25em; font-weight: 800; margin: 0.5rem 0 0.25rem; }
+    .rich-content h2 { font-size: 1.15em; font-weight: 800; margin: 0.45rem 0 0.25rem; }
+    .rich-content h3, .rich-content h4, .rich-content h5, .rich-content h6 { font-size: 1.02em; font-weight: 700; margin: 0.4rem 0 0.2rem; }
+    .rich-content blockquote { border-left: 3px solid #6366F1; background: #F8FAFC; padding: 0.45rem 0.75rem; margin: 0.5rem 0; border-radius: 0 0.5rem 0.5rem 0; color: #334155; }
+    .rich-content hr { border: 0; border-top: 1px solid #CBD5E1; margin: 0.75rem 0; }
+    .rich-content table { width: 100%; border-collapse: collapse; margin: 0.6rem 0; font-size: 0.875rem; background: #FFFFFF; }
+    .rich-content th, .rich-content td { border: 1px solid #CBD5E1; padding: 0.45rem 0.65rem; text-align: left; vertical-align: top; }
     .rich-content th { background: #F1F5F9; font-weight: 700; }
-    .rich-content ul { list-style: disc; margin: 0.4rem 0 0.4rem 1.3rem; }
-    .rich-content ol { list-style: decimal; margin: 0.4rem 0 0.4rem 1.3rem; }
-    .rich-content pre { background: #0F172A; color: #F8FAFC; padding: 0.75rem 1rem; border-radius: 0.75rem; overflow-x: auto; font-size: 0.82rem; margin: 0.5rem 0; }
-    .rich-content code { font-family: 'JetBrains Mono', monospace; }
+    .rich-content ul { list-style: disc; margin: 0.4rem 0 0.4rem 1.35rem; padding-left: 0.25rem; }
+    .rich-content ol { list-style: decimal; margin: 0.4rem 0 0.4rem 1.35rem; padding-left: 0.25rem; }
+    .rich-content li { margin: 0.15rem 0; }
+    .rich-content pre { background: #0F172A; color: #F8FAFC; padding: 0.75rem 1rem; border-radius: 0.75rem; overflow-x: auto; font-size: 0.84rem; margin: 0.5rem 0; line-height: 1.55; white-space: pre; }
+    .rich-content code { font-family: 'JetBrains Mono', monospace; font-size: 0.9em; }
+    .rich-content :not(pre) > code { background: #EEF2FF; color: #3730A3; padding: 0.08rem 0.35rem; border-radius: 0.35rem; border: 1px solid #E0E7FF; }
+    .rich-content pre code { background: transparent; color: inherit; padding: 0; border: 0; border-radius: 0; font-size: inherit; }
     .rich-content img { max-width: 100%; height: auto; border-radius: 0.75rem; margin: 0.5rem 0; border: 1px solid #E2E8F0; }
     .rich-content mark { background: #FEF08A; padding: 0.05rem 0.25rem; border-radius: 0.25rem; }
-    .rich-content sub { vertical-align: sub; font-size: 0.75em; }
-    .rich-content sup { vertical-align: super; font-size: 0.75em; }
+    .rich-content sub { vertical-align: sub; font-size: 0.75em; line-height: 0; }
+    .rich-content sup { vertical-align: super; font-size: 0.75em; line-height: 0; }
     .nav-item-active { background: #EEF2FF; color: #4338CA; font-weight: 700; }
     .glass-card { background: rgba(255,255,255,0.92); backdrop-filter: blur(8px); }
   </style>
@@ -571,32 +587,165 @@ GRANT ALL ON TABLE public.study_categories, public.study_topics, public.lessons,
         .replace(/"/g, '&quot;').replace(/'/g, '&#039;');
     }
 
+    const RICH_ALLOWED_TAGS = ['p','div','span','br','hr','b','strong','i','em','u','s','del','ins','sub','sup','ul','ol','li','table','thead','tbody','tfoot','tr','th','td','caption','code','pre','mark','small','blockquote','h1','h2','h3','h4','h5','h6','img','a'];
+    const RICH_ALLOWED_ATTR = ['class','href','target','rel','src','alt','title','width','height','colspan','rowspan','border','cellpadding','cellspacing','align','valign'];
+    const RICH_ALLOWED_TAG_SET = new Set(RICH_ALLOWED_TAGS);
+    const RICH_ALLOWED_ATTR_SET = new Set(RICH_ALLOWED_ATTR);
+    const RICH_BADGE_CLASS = 'px-1.5 py-0.5 mx-0.5 rounded bg-indigo-50 text-brand-700 font-mono font-bold text-[0.88em] border border-indigo-200 inline-block';
+    const RICH_UNPAIRED_CHECK_TAGS = ['p','div','span','a','h1','h2','h3','h4','h5','h6','table','thead','tbody','tfoot','tr','td','th','ul','ol','li','b','i','u','em','strong','s','del','ins','sub','sup','mark','small','blockquote','code','pre'];
+
+    function isSafeTagForBadge(tagHtml) {
+      return !/(?:\bon[a-z]+\s*=|javascript:|vbscript:|data:|src\s*=|href\s*=)/i.test(tagHtml);
+    }
+
+    function escapeCodeBody(raw) {
+      // Escape literal < and > inside <code>/<pre> without double-escaping existing HTML entities like &lt;h1&gt;
+      return String(raw).replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
+    function fallbackSanitizeHtml(html) {
+      let s = String(html || '');
+      // Strip dangerous paired executable/embedded blocks completely
+      s = s.replace(/<(script|style|iframe|object|embed|svg|math|noscript|form)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '');
+      s = s.replace(/<\/?(?:script|style|iframe|object|embed|svg|math|noscript|form|input|button|textarea|select)\b[^>]*\/?>/gi, '');
+      // Filter remaining tags against strict allowlist and attribute allowlist
+      return s.replace(/<(\/?)([a-z][a-z0-9]*)([^>]*)>/gi, (full, slash, rawTag, rawAttrs) => {
+        const tag = rawTag.toLowerCase();
+        if (!RICH_ALLOWED_TAG_SET.has(tag)) return '';
+        if (slash) return `</${tag}>`;
+        const cleanAttrs = [];
+        const attrRe = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*(?:=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+        let m;
+        while ((m = attrRe.exec(rawAttrs || '')) !== null) {
+          const name = m[1].toLowerCase();
+          if (!RICH_ALLOWED_ATTR_SET.has(name) || name.startsWith('on')) continue;
+          const val = (m[2] ?? m[3] ?? m[4] ?? '').trim();
+          if ((name === 'href' || name === 'src') && !/^(?:https?:|mailto:|tel:|#|\/|\.\/|\.\.\/)/i.test(val)) continue;
+          cleanAttrs.push(`${name}="${escapeHtml(val)}"`);
+        }
+        if (tag === 'br' || tag === 'hr' || tag === 'img') {
+          return `<${tag}${cleanAttrs.length ? ' ' + cleanAttrs.join(' ') : ''}>`;
+        }
+        return `<${tag}${cleanAttrs.length ? ' ' + cleanAttrs.join(' ') : ''}>`;
+      });
+    }
+
     function renderRichText(input) {
       if (input === null || input === undefined) return '';
       let str = String(input);
       if (!str.trim()) return '';
-      // Preserve doc-level tags as visible code badges
-      str = str.replace(/<\/?(?:!doctype|doctype|html|head|title|meta|link|style|script|body)(?:\s+[^>]*)?>/gi, m =>
-        `<code class="px-1.5 py-0.5 mx-0.5 rounded bg-indigo-50 text-brand-700 font-mono font-bold text-[0.88em] border border-indigo-200 inline-block">${escapeHtml(m)}</code>`
+      // Normalize CRLF
+      str = str.replace(/\r\n?/g, '\n');
+
+      // 1) Protect <pre>...</pre> and <code>...</code> blocks so Tin học 12 badge logic never corrupts code examples
+      let prefix = '__QSRICH_BLK_';
+      while (str.includes(prefix)) prefix += 'X';
+      const blocks = [];
+      const stash = (html) => {
+        const key = `${prefix}${blocks.length}__`;
+        blocks.push(html);
+        return key;
+      };
+
+      // Protect <pre><code>...</code></pre> and standalone <pre>...</pre>
+      str = str.replace(/<pre\b([^>]*)>\s*(?:<code\b([^>]*)>([\s\S]*?)<\/code>\s*|([\s\S]*?))<\/pre\s*>/gi, (m, preAttr, codeAttr, innerCode, innerPre) => {
+        if (innerCode !== undefined) {
+          return stash(`<pre><code>${escapeCodeBody(innerCode)}</code></pre>`);
+        }
+        return stash(`<pre>${escapeCodeBody(innerPre)}</pre>`);
+      });
+
+      // Protect paired <code>...</code> (skipping unpaired literal mentions like "thẻ <code>")
+      str = str.replace(/<code\b[^>]*>([\s\S]*?)<\/code\s*>/gi, (m, inner) => {
+        return stash(`<code>${escapeCodeBody(inner)}</code>`);
+      });
+
+      // 2) Preserve legitimate standalone document-level tags in Tin học 12 questions
+      str = str.replace(/<\/?(?:!doctype|doctype|html|head|title|meta|link|body)(?:\s+[^>]*)?\/?>/gi, m =>
+        isSafeTagForBadge(m) ? stash(`<code class="${RICH_BADGE_CLASS}">${escapeHtml(m)}</code>`) : m
       );
-      // Preserve standalone unpaired HTML tags mentioned in Tin học 12 questions
-      ['p','div','span','a','h1','h2','h3','h4','h5','h6','table','tr','td','th','ul','ol','li','b','i','u','em','strong','sub','sup','code','pre','blockquote','mark'].forEach(tag => {
+      // For <script> and <style>: ONLY badgeify when completely unpaired (no closing tag) and plain;
+      // paired script/style blocks with closing tags stay raw so DOMPurify strips them completely!
+      ['script','style'].forEach(tag => {
+        const hasClose = new RegExp(`</${tag}\\s*>`, 'i').test(str);
+        if (!hasClose) {
+          const openRe = new RegExp(`<${tag}(?:\\s+[^>]*)?\\/?>`, 'gi');
+          str = str.replace(openRe, m =>
+            isSafeTagForBadge(m) ? stash(`<code class="${RICH_BADGE_CLASS}">${escapeHtml(m)}</code>`) : m
+          );
+        }
+      });
+
+      // 3) Preserve standalone unpaired formatting/structural tags mentioned in Tin học 12 questions (outside code blocks)
+      RICH_UNPAIRED_CHECK_TAGS.forEach(tag => {
         const openRe = new RegExp('<' + tag + '(\\s+[^>]*)?>', 'gi');
-        const closeRe = new RegExp('</' + tag + '>', 'gi');
+        const closeRe = new RegExp('</' + tag + '\\s*>', 'gi');
         const oc = (str.match(openRe) || []).length;
         const cc = (str.match(closeRe) || []).length;
-        if (oc > 0 && cc === 0) str = str.replace(openRe, m => `<code class="px-1.5 py-0.5 mx-0.5 rounded bg-indigo-50 text-brand-700 font-mono font-bold text-[0.88em] border border-indigo-200 inline-block">${escapeHtml(m)}</code>`);
-        if (cc > 0 && oc === 0) str = str.replace(closeRe, m => `<code class="px-1.5 py-0.5 mx-0.5 rounded bg-indigo-50 text-brand-700 font-mono font-bold text-[0.88em] border border-indigo-200 inline-block">${escapeHtml(m)}</code>`);
+        if (oc > 0 && cc === 0) {
+          str = str.replace(openRe, m => isSafeTagForBadge(m) ? stash(`<code class="${RICH_BADGE_CLASS}">${escapeHtml(m)}</code>`) : m);
+        }
+        if (cc > 0 && oc === 0) {
+          str = str.replace(closeRe, m => isSafeTagForBadge(m) ? stash(`<code class="${RICH_BADGE_CLASS}">${escapeHtml(m)}</code>`) : m);
+        }
       });
+
+      // 4) Preserve raw newlines as <br> without adding extra gaps between block/table/list tags
+      str = str.replace(/(<\/?(?:p|div|ul|ol|li|table|thead|tbody|tfoot|tr|th|td|caption|h[1-6]|blockquote|hr|br)\b[^>]*>)\n+/gi, '$1');
+      str = str.replace(/\n+(<\/?(?:p|div|ul|ol|li|table|thead|tbody|tfoot|tr|th|td|caption|h[1-6]|blockquote|hr)\b[^>]*>)/gi, '$1');
+      str = str.replace(/\n/g, '<br>');
+
+      // 5) Restore protected code & badge blocks before sanitization so everything passes DOMPurify
+      str = str.replace(new RegExp(`${prefix}(\\d+)__`, 'g'), (_, i) => blocks[Number(i)] ?? '');
+
       if (window.DOMPurify && typeof window.DOMPurify.sanitize === 'function') {
         return window.DOMPurify.sanitize(str, {
-          ALLOWED_TAGS: ['p','div','span','br','b','strong','i','em','u','s','del','sub','sup','ul','ol','li','table','thead','tbody','tr','th','td','code','pre','mark','small','blockquote','h1','h2','h3','h4','h5','h6','img','a'],
-          ALLOWED_ATTR: ['class','href','target','rel','src','alt','width','height','colspan','rowspan'],
+          ALLOWED_TAGS: RICH_ALLOWED_TAGS,
+          ALLOWED_ATTR: RICH_ALLOWED_ATTR,
+          FORBID_TAGS: ['script','style','iframe','object','embed','form','input','button','textarea','select','svg','math'],
+          FORBID_ATTR: ['onerror','onload','onclick','onmouseover','onfocus','onblur','onchange','onsubmit','style'],
           ALLOW_DATA_ATTR: false
         });
       }
-      return escapeHtml(str);
+      return fallbackSanitizeHtml(str);
     }
+
+    function renderPlainPreview(input, maxLen = 110) {
+      if (input === null || input === undefined) return '';
+      let str = String(input).replace(/\r\n?/g, ' ').replace(/\n/g, ' ');
+      // Preserve doc-level tags & unpaired tags as visible literal text before stripping paired formatting wrappers
+      const tokens = [];
+      let prefix = '__QSPREV_';
+      while (str.includes(prefix)) prefix += 'X';
+      const keep = (txt) => {
+        const k = `${prefix}${tokens.length}__`;
+        tokens.push(txt);
+        return k;
+      };
+      str = str.replace(/<\/?(?:!doctype|doctype|html|head|title|meta|link|body|script|style)(?:\s+[^>]*)?\/?>/gi, (m) => {
+        if (/^<script/i.test(m) && /<\/script\s*>/i.test(str)) return '';
+        if (/^<style/i.test(m) && /<\/style\s*>/i.test(str)) return '';
+        return isSafeTagForBadge(m) ? keep(m) : '';
+      });
+      RICH_UNPAIRED_CHECK_TAGS.forEach(tag => {
+        const openRe = new RegExp('<' + tag + '(\\s+[^>]*)?>', 'gi');
+        const closeRe = new RegExp('</' + tag + '\\s*>', 'gi');
+        const oc = (str.match(openRe) || []).length;
+        const cc = (str.match(closeRe) || []).length;
+        if (oc > 0 && cc === 0) str = str.replace(openRe, m => isSafeTagForBadge(m) ? keep(m) : '');
+        if (cc > 0 && oc === 0) str = str.replace(closeRe, m => isSafeTagForBadge(m) ? keep(m) : '');
+      });
+      str = str
+        .replace(/<(script|style|iframe|object|embed|svg|math)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
+        .replace(/<\/(?:p|div|li|tr|td|th|pre|blockquote|h[1-6])>|<br\s*\/?>|<hr\s*\/?>/gi, ' ')
+        .replace(/<[^>]+>/g, '')
+        .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&nbsp;/g, ' ');
+      str = str.replace(new RegExp(`${prefix}(\\d+)__`, 'g'), (_, i) => tokens[Number(i)] ?? '');
+      str = str.replace(/\s+/g, ' ').trim();
+      return maxLen && str.length > maxLen ? str.slice(0, maxLen) + '…' : str;
+    }
+
+    window.RichTextRenderer = { render: renderRichText, preview: renderPlainPreview, escape: escapeHtml };
 
     // ================= OFFICIAL THPT 2025 GRADING ENGINE =================
     function gradeQuizAttempt(questions, selectedOptions = {}, trueFalseAnswers = {}) {
@@ -1004,7 +1153,14 @@ GRANT ALL ON TABLE public.study_categories, public.study_topics, public.lessons,
       async saveQuestion(q) {
         if (!this.client || !this.online) return;
         try {
-          const payload = { id: q.id, part: q.part || 1, type: q.type || 'MCQ', level: q.level || '', prompt: q.prompt, options: q.options || [], correct_index: q.correctIndex ?? null, explanation: q.explanation || '', statements: q.statements || [], context_title: q.contextTitle || null, context_desc: q.contextDesc || null, is_active: true };
+          const payload = {
+            id: q.id, part: q.part || 1, type: q.type || 'MCQ', level: q.level || '',
+            module_type: q.moduleType || 'LESSON', lesson_id: q.lessonId || null, topic_id: q.topicId || null,
+            image_url: q.imageUrl || null, prompt: q.prompt, options: q.options || [],
+            correct_index: q.correctIndex ?? null, explanation: q.explanation || '',
+            statements: q.statements || [], context_title: q.contextTitle || null,
+            context_desc: q.contextDesc || null, is_active: true
+          };
           await this.client.from('quiz_questions').upsert(payload);
         } catch (e) {}
       },
@@ -1395,7 +1551,7 @@ GRANT ALL ON TABLE public.study_categories, public.study_topics, public.lessons,
           else if (checked && isSel && !isCor) cls = 'border-rose-500 bg-rose-50';
           return `<button type="button" onclick="chooseMcq(${q.id}, ${idx})" class="w-full text-left p-4 rounded-2xl border-2 transition flex items-center gap-3 ${cls}">
             <span class="w-8 h-8 rounded-full ${colors[idx % 4]} text-white font-extrabold text-xs flex items-center justify-center flex-shrink-0">${String.fromCharCode(65 + idx)}</span>
-            <div class="text-sm font-semibold text-slate-800 rich-content flex-1">${renderRichText(String(opt).replace(/^[A-D]\.\s*/, ''))}</div>
+            <div class="text-sm font-semibold text-slate-800 rich-content flex-1">${renderRichText(String(opt).replace(/^(\s*(?:<(?:p|div|span)\b[^>]*>\s*)*)(?:<(?:b|strong)\b[^>]*>)?[A-D]\.(?:<\/(?:b|strong)>)?\s*/i, '$1'))}</div>
             ${checked && isCor ? '<i class="fa-solid fa-circle-check text-emerald-600 text-lg"></i>' : ''}
             ${checked && isSel && !isCor ? '<i class="fa-solid fa-circle-xmark text-rose-600 text-lg"></i>' : ''}
           </button>`;
@@ -1569,18 +1725,44 @@ GRANT ALL ON TABLE public.study_categories, public.study_topics, public.lessons,
     function renderReview(filter) {
       const att = State.lastAttempt; if (!att?.sessionData) return;
       const rMap = new Map((att.perQuestionResults || []).map(x => [x.questionId, x]));
+      const selOpts = att.sessionData.selectedOptions || {};
+      const tfAns = att.sessionData.trueFalseAnswers || {};
       const html = (att.sessionData.questions || []).map((q, i) => {
         const res = rMap.get(q.id);
         const ok = !!res?.isCorrect;
         if (filter === 'wrong' && ok) return '';
         if (filter === 'correct' && !ok) return '';
-        return `<div class="p-4 rounded-2xl border ${ok ? 'border-emerald-200 bg-emerald-50/40' : 'border-rose-200 bg-rose-50/40'} space-y-2">
+        let detailHtml = '';
+        if (q.type === 'MCQ') {
+          const chosenDisplay = selOpts[q.id];
+          const chosenOrig = (chosenDisplay !== undefined && chosenDisplay !== null && Array.isArray(q.optionOrder)) ? q.optionOrder[chosenDisplay] : chosenDisplay;
+          detailHtml = `<div class="grid sm:grid-cols-2 gap-1.5 text-xs">${(q.options || []).map((o, oi) => {
+            const isCor = oi === q.correctIndex;
+            const isPick = oi === chosenOrig;
+            const cls = isCor ? 'bg-emerald-100/80 border-emerald-400 text-emerald-900 font-bold' : isPick ? 'bg-rose-100/80 border-rose-400 text-rose-900 font-semibold' : 'bg-white border-slate-200 text-slate-700';
+            return `<div class="p-2 rounded-lg border ${cls} rich-content flex items-start gap-1.5"><span class="font-extrabold flex-shrink-0">${String.fromCharCode(65 + oi)}.</span><span class="flex-1">${renderRichText(String(o).replace(/^(\s*(?:<(?:p|div|span)\b[^>]*>\s*)*)(?:<(?:b|strong)\b[^>]*>)?[A-D]\.(?:<\/(?:b|strong)>)?\s*/i, '$1'))}</span>${isCor ? '<span class="text-emerald-700 flex-shrink-0">✓</span>' : isPick ? '<span class="text-rose-700 flex-shrink-0">✗</span>' : ''}</div>`;
+          }).join('')}</div>`;
+        } else {
+          const qTf = tfAns[q.id] || {};
+          const ctxHtml = (q.contextTitle || q.contextDesc) ? `<div class="p-2.5 rounded-xl bg-white/80 border border-slate-200 space-y-0.5 text-xs"><div class="font-bold text-brand-700 rich-content">${renderRichText(q.contextTitle || '')}</div><div class="text-slate-600 rich-content">${renderRichText(q.contextDesc || '')}</div></div>` : '';
+          detailHtml = `${ctxHtml}<div class="space-y-1 text-xs">${(q.statements || []).map(st => {
+            const picked = qTf[st.key];
+            const stOk = picked === st.isTrue;
+            return `<div class="p-2 rounded-lg border ${stOk ? 'bg-emerald-50 border-emerald-200' : 'bg-white border-slate-200'} flex items-start justify-between gap-2">
+              <div class="rich-content flex-1"><strong>${escapeHtml(st.key)})</strong> ${renderRichText(st.text)}</div>
+              <div class="flex-shrink-0 text-[11px] font-bold ${stOk ? 'text-emerald-700' : 'text-rose-600'}">${picked === undefined ? 'Chưa chọn' : picked ? 'Chọn: Đúng' : 'Chọn: Sai'} • ĐA: ${st.isTrue ? 'Đúng' : 'Sai'}</div>
+            </div>`;
+          }).join('')}</div>`;
+        }
+        return `<div class="p-4 rounded-2xl border ${ok ? 'border-emerald-200 bg-emerald-50/40' : 'border-rose-200 bg-rose-50/40'} space-y-2.5">
           <div class="flex items-center justify-between text-xs font-bold">
             <span class="${ok ? 'text-emerald-700' : 'text-rose-700'}">${ok ? '✓ ĐÚNG' : '✗ CHƯA ĐÚNG'} • Câu ${i + 1} (${q.type === 'MCQ' ? 'MCQ' : 'Đ/S'})</span>
             <span class="px-2 py-0.5 rounded bg-white border">${res ? res.earned : 0} / ${res ? res.max : 0} đ</span>
           </div>
           <div class="text-sm font-bold text-slate-900 rich-content">${renderRichText(q.prompt)}</div>
-          ${q.explanation ? `<div class="text-xs text-slate-600 rich-content">💡 ${renderRichText(q.explanation)}</div>` : ''}
+          ${q.imageUrl ? `<img src="${escapeHtml(q.imageUrl)}" alt="Hình minh họa" class="max-h-56 rounded-xl border border-slate-200">` : ''}
+          ${detailHtml}
+          ${q.explanation ? `<div class="text-xs text-slate-600 rich-content bg-white/70 p-2.5 rounded-lg border border-slate-100">💡 ${renderRichText(q.explanation)}</div>` : ''}
         </div>`;
       }).join('');
       document.getElementById('resReviewList').innerHTML = html || `<div class="text-center py-6 text-xs text-slate-500">Không có câu hỏi nào ở mục lọc này.</div>`;
@@ -1715,38 +1897,96 @@ GRANT ALL ON TABLE public.study_categories, public.study_topics, public.lessons,
                 <button type="button" onclick="deleteQuestionItem(${q.id})" class="text-rose-600 font-bold hover:underline">Xóa</button>
               </div>
             </div>
+            ${q.type==='TF' && (q.contextTitle || q.contextDesc) ? `<div class="p-2.5 rounded-xl bg-indigo-50/60 border border-indigo-100 text-xs space-y-0.5"><div class="font-bold text-brand-700 rich-content">${renderRichText(q.contextTitle || '')}</div><div class="text-slate-600 rich-content">${renderRichText(q.contextDesc || '')}</div></div>` : ''}
             <div class="text-sm font-bold text-slate-900 rich-content">${renderRichText(q.prompt)}</div>
+            ${q.imageUrl ? `<img src="${escapeHtml(q.imageUrl)}" alt="Hình minh họa" class="max-h-48 rounded-xl border border-slate-200">` : ''}
             ${q.type==='MCQ' ? `<div class="grid sm:grid-cols-2 gap-1.5 text-xs">${(q.options||[]).map((o,i)=>`<div class="p-2 rounded-lg border ${i===q.correctIndex?'bg-emerald-50 border-emerald-300 font-bold text-emerald-900':'bg-slate-50 border-slate-100'} rich-content">${renderRichText(o)}</div>`).join('')}</div>`
               : `<div class="space-y-1 text-xs">${(q.statements||[]).map(st=>`<div class="p-2 rounded-lg bg-slate-50 flex justify-between gap-2"><span class="rich-content">${escapeHtml(st.key)}) ${renderRichText(st.text)}</span><span class="font-bold ${st.isTrue?'text-emerald-600':'text-rose-600'} flex-shrink-0">${st.isTrue?'Đúng':'Sai'}</span></div>`).join('')}</div>`}
+            ${q.explanation ? `<div class="text-xs text-slate-500 bg-slate-50/80 border border-slate-100 rounded-lg p-2 rich-content">💡 ${renderRichText(q.explanation)}</div>` : ''}
           </div>`).join('') || `<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">Không tìm thấy câu hỏi phù hợp.</div>`}
         </div>`;
+    }
+
+    function toggleQuestionModalType() {
+      const isTf = document.getElementById('qmType')?.value === 'TF';
+      document.getElementById('qmMcqFields')?.classList.toggle('hidden', isTf);
+      document.getElementById('qmTfFields')?.classList.toggle('hidden', !isTf);
+      updateQuestionModalPreview();
+    }
+
+    function updateQuestionModalPreview() {
+      const box = document.getElementById('qmPreview');
+      if (!box) return;
+      const prompt = document.getElementById('qmPrompt')?.value || '';
+      const isTf = document.getElementById('qmType')?.value === 'TF';
+      const ctxTitle = isTf ? (document.getElementById('qmCtxTitle')?.value || '') : '';
+      const ctxDesc = isTf ? (document.getElementById('qmCtxDesc')?.value || '') : '';
+      const exp = document.getElementById('qmExp')?.value || '';
+      let parts = [];
+      if (ctxTitle || ctxDesc) {
+        parts.push(`<div class="p-2 rounded-lg bg-indigo-50/70 border border-indigo-100 mb-2"><div class="font-bold text-brand-700 text-xs">${renderRichText(ctxTitle)}</div><div class="text-xs text-slate-600">${renderRichText(ctxDesc)}</div></div>`);
+      }
+      parts.push(`<div class="font-bold text-slate-900">${renderRichText(prompt) || '<span class="text-slate-400 italic">Xem trước nội dung câu hỏi…</span>'}</div>`);
+      if (exp) parts.push(`<div class="text-xs text-slate-500 mt-1.5 pt-1.5 border-t border-slate-200">💡 ${renderRichText(exp)}</div>`);
+      box.innerHTML = parts.join('');
     }
 
     function openQuestionModal(editId = null) {
       const q = editId ? Store.getQuestions().find(x => x.id === editId) : null;
       const lessons = Store.getLessons(), topics = Store.getTopics();
+      const isTf = q?.type === 'TF';
+      const stList = ['a','b','c','d'].map((k, i) => q?.statements?.[i] || { key: k, level: 'Thông hiểu', text: '', isTrue: false, explanation: '' });
       document.getElementById('genericModalTitle').textContent = q ? `Sửa câu hỏi #${q.id}` : 'Thêm câu hỏi mới';
       document.getElementById('genericModalBody').innerHTML = `
         <div class="grid sm:grid-cols-3 gap-3">
-          <div><label class="font-bold block mb-1">Loại câu</label><select id="qmType" class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white"><option value="MCQ" ${!q||q.type==='MCQ'?'selected':''}>MCQ (4 lựa chọn)</option><option value="TF" ${q?.type==='TF'?'selected':''}>Đúng/Sai (4 ý)</option></select></div>
+          <div><label class="font-bold block mb-1">Loại câu</label><select id="qmType" onchange="toggleQuestionModalType()" class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white"><option value="MCQ" ${!isTf?'selected':''}>MCQ (4 lựa chọn)</option><option value="TF" ${isTf?'selected':''}>Đúng/Sai (4 ý)</option></select></div>
           <div><label class="font-bold block mb-1">Mức độ</label><select id="qmLevel" class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white">${['Nhận biết','Thông hiểu','Vận dụng','Vận dụng cao'].map(l=>`<option ${q?.level===l?'selected':''}>${l}</option>`).join('')}</select></div>
           <div><label class="font-bold block mb-1">Bài học</label><select id="qmLesson" class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white">${lessons.map(l=>`<option value="${escapeHtml(l.id)}" ${q?.lessonId===l.id?'selected':''}>${escapeHtml(l.title)}</option>`).join('')}</select></div>
         </div>
-        <div><label class="font-bold block mb-1">Nội dung câu hỏi (hỗ trợ HTML) *</label><textarea id="qmPrompt" rows="3" class="w-full px-3 py-2 rounded-xl border border-slate-200">${escapeHtml(q?.prompt || '')}</textarea></div>
-        <div><label class="font-bold block mb-1">Link hình ảnh đính kèm (tùy chọn)</label><input id="qmImg" value="${escapeHtml(q?.imageUrl || '')}" placeholder="https://..." class="w-full px-3 py-2 rounded-xl border border-slate-200"></div>
-        <div class="grid sm:grid-cols-2 gap-2">
-          ${[0,1,2,3].map(i=>`<div><label class="font-bold block mb-1">Phương án ${String.fromCharCode(65+i)}</label><input id="qmOpt${i}" value="${escapeHtml(q?.options?.[i] || '')}" class="w-full px-3 py-2 rounded-xl border border-slate-200"></div>`).join('')}
+        <div>
+          <label class="font-bold block mb-1">Nội dung câu hỏi (hỗ trợ HTML: &lt;b&gt;, &lt;i&gt;, &lt;u&gt;, &lt;sub&gt;, &lt;sup&gt;, &lt;ul&gt;, &lt;table&gt;, &lt;pre&gt;&lt;code&gt;…) *</label>
+          <textarea id="qmPrompt" rows="3" oninput="updateQuestionModalPreview()" class="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono text-xs">${escapeHtml(q?.prompt || '')}</textarea>
+        </div>
+        <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
+          <div class="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Xem trước hiển thị thực tế</div>
+          <div id="qmPreview" class="rich-content text-sm"></div>
         </div>
         <div class="grid sm:grid-cols-2 gap-3">
-          <div><label class="font-bold block mb-1">Đáp án đúng (MCQ)</label><select id="qmCorrect" class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white">${[0,1,2,3].map(i=>`<option value="${i}" ${q?.correctIndex===i?'selected':''}>${String.fromCharCode(65+i)}</option>`).join('')}</select></div>
+          <div><label class="font-bold block mb-1">Link hình ảnh đính kèm (tùy chọn)</label><input id="qmImg" value="${escapeHtml(q?.imageUrl || '')}" placeholder="https://..." class="w-full px-3 py-2 rounded-xl border border-slate-200"></div>
           <div><label class="font-bold block mb-1">Chủ đề</label><select id="qmTopic" class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white">${topics.map(t=>`<option value="${escapeHtml(t.id)}" ${q?.topicId===t.id?'selected':''}>${escapeHtml(t.name)}</option>`).join('')}</select></div>
         </div>
-        <div><label class="font-bold block mb-1">Giải thích đáp án</label><textarea id="qmExp" rows="2" class="w-full px-3 py-2 rounded-xl border border-slate-200">${escapeHtml(q?.explanation || '')}</textarea></div>
+        <div id="qmMcqFields" class="${isTf ? 'hidden' : ''} space-y-3">
+          <div class="grid sm:grid-cols-2 gap-2">
+            ${[0,1,2,3].map(i=>`<div><label class="font-bold block mb-1">Phương án ${String.fromCharCode(65+i)}</label><input id="qmOpt${i}" value="${escapeHtml(q?.options?.[i] || '')}" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"></div>`).join('')}
+          </div>
+          <div><label class="font-bold block mb-1">Đáp án đúng (MCQ)</label><select id="qmCorrect" class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white">${[0,1,2,3].map(i=>`<option value="${i}" ${q?.correctIndex===i?'selected':''}>${String.fromCharCode(65+i)}</option>`).join('')}</select></div>
+        </div>
+        <div id="qmTfFields" class="${isTf ? '' : 'hidden'} space-y-2.5">
+          <div class="grid sm:grid-cols-2 gap-2">
+            <div><label class="font-bold block mb-1">Tiêu đề bối cảnh (tùy chọn)</label><input id="qmCtxTitle" oninput="updateQuestionModalPreview()" value="${escapeHtml(q?.contextTitle || '')}" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"></div>
+            <div><label class="font-bold block mb-1">Mô tả bối cảnh (hỗ trợ HTML)</label><input id="qmCtxDesc" oninput="updateQuestionModalPreview()" value="${escapeHtml(q?.contextDesc || '')}" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"></div>
+          </div>
+          <div class="space-y-2">
+            ${stList.map((st, i) => `<div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+              <div class="flex items-center gap-2">
+                <span class="font-extrabold text-brand-700 w-5">${st.key})</span>
+                <input id="qmStText${i}" value="${escapeHtml(st.text || '')}" placeholder="Nội dung phát biểu ${st.key} (hỗ trợ HTML)" class="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs">
+                <select id="qmStTrue${i}" class="px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-bold"><option value="true" ${st.isTrue?'selected':''}>Đúng</option><option value="false" ${!st.isTrue?'selected':''}>Sai</option></select>
+              </div>
+              <div class="grid grid-cols-3 gap-2 pl-7">
+                <select id="qmStLevel${i}" class="px-2 py-1 rounded-lg border border-slate-200 bg-white text-[11px]">${['Biết','Hiểu','Vận dụng','Vận dụng cao'].map(l=>`<option ${(st.level||'Thông hiểu')===l?'selected':''}>${l}</option>`).join('')}</select>
+                <input id="qmStExp${i}" value="${escapeHtml(st.explanation || '')}" placeholder="Giải thích ý ${st.key} (tùy chọn)" class="col-span-2 px-2 py-1 rounded-lg border border-slate-200 bg-white text-[11px]">
+              </div>
+            </div>`).join('')}
+          </div>
+        </div>
+        <div><label class="font-bold block mb-1">Giải thích đáp án (hỗ trợ HTML)</label><textarea id="qmExp" rows="2" oninput="updateQuestionModalPreview()" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs">${escapeHtml(q?.explanation || '')}</textarea></div>
         <div class="flex justify-end gap-2 pt-2">
           <button type="button" onclick="closeModal('modal-generic')" class="px-4 py-2 rounded-xl bg-slate-100 font-bold">Hủy</button>
           <button type="button" onclick="saveQuestionModal(${editId || 'null'})" class="px-5 py-2 rounded-xl bg-brand-600 text-white font-bold">Lưu câu hỏi</button>
         </div>`;
       openModal('modal-generic');
+      updateQuestionModalPreview();
     }
 
     async function saveQuestionModal(editId) {
@@ -1763,10 +2003,18 @@ GRANT ALL ON TABLE public.study_categories, public.study_topics, public.lessons,
         topicId: document.getElementById('qmTopic').value,
         imageUrl: document.getElementById('qmImg').value.trim(),
         prompt,
-        options: [0,1,2,3].map(i => document.getElementById('qmOpt' + i).value.trim() || `${String.fromCharCode(65+i)}. Phương án ${String.fromCharCode(65+i)}`),
-        correctIndex: Number(document.getElementById('qmCorrect').value),
+        contextTitle: type === 'TF' ? (document.getElementById('qmCtxTitle')?.value.trim() || '') : '',
+        contextDesc: type === 'TF' ? (document.getElementById('qmCtxDesc')?.value.trim() || '') : '',
+        options: type === 'MCQ' ? [0,1,2,3].map(i => document.getElementById('qmOpt' + i).value.trim() || `${String.fromCharCode(65+i)}. Phương án ${String.fromCharCode(65+i)}`) : [],
+        correctIndex: type === 'MCQ' ? Number(document.getElementById('qmCorrect').value) : null,
         explanation: document.getElementById('qmExp').value.trim(),
-        statements: type === 'TF' ? ['a','b','c','d'].map((k, i) => ({ key: k, level: 'Thông hiểu', text: document.getElementById('qmOpt' + i).value.trim() || `Phát biểu ${k}`, isTrue: i < 2, explanation: '' })) : []
+        statements: type === 'TF' ? ['a','b','c','d'].map((k, i) => ({
+          key: k,
+          level: document.getElementById('qmStLevel' + i)?.value || 'Thông hiểu',
+          text: (document.getElementById('qmStText' + i)?.value || '').trim() || `Phát biểu ${k}`,
+          isTrue: document.getElementById('qmStTrue' + i)?.value === 'true',
+          explanation: (document.getElementById('qmStExp' + i)?.value || '').trim()
+        })) : []
       };
       const idx = list.findIndex(x => x.id === newQ.id);
       if (idx >= 0) list[idx] = { ...list[idx], ...newQ }; else list.push(newQ);
@@ -1855,29 +2103,32 @@ GRANT ALL ON TABLE public.study_categories, public.study_topics, public.lessons,
       detectStarAndStrip(rawText, keyChar) {
         let text = String(rawText || '');
         let starred = false;
+        const optOpen = '(?:<(?:b|strong|i|em|mark|s|del)>\\s*)*';
+        const optClose = '(?:<\\/(?:b|strong|i|em|mark|s|del)>\\s*)*';
+        const optAny = '(?:<\\/?(?:b|strong|i|em|mark|s|del)>\\s*)*';
         // 1. Leading star before option key: "*A. text" or "* a) text"
-        const leadRe = new RegExp(`^\\s*\\*\\s*(${keyChar})\\s*[\\.\\)]\\s*`, 'i');
+        const leadRe = new RegExp(`^\\s*${optOpen}\\*\\s*${optAny}(${keyChar})\\s*${optAny}[\\.\\)]\\s*${optClose}`, 'i');
         if (leadRe.test(text)) {
           starred = true;
           text = text.replace(leadRe, '');
           return { starred, cleanText: text.replace(/\s+\*\s*$/, '').trim() };
         }
         // 2. Star between key and punctuation: "A*. text" or "a*) text"
-        const mid1Re = new RegExp(`^\\s*(${keyChar})\\s*\\*\\s*[\\.\\)]\\s*`, 'i');
+        const mid1Re = new RegExp(`^\\s*${optOpen}(${keyChar})\\s*${optAny}\\*\\s*${optAny}[\\.\\)]\\s*${optClose}`, 'i');
         if (mid1Re.test(text)) {
           starred = true;
           text = text.replace(mid1Re, '');
           return { starred, cleanText: text.replace(/\s+\*\s*$/, '').trim() };
         }
         // 3. Star immediately after key punctuation: "A. * text" or "a) * text"
-        const mid2Re = new RegExp(`^\\s*(${keyChar})\\s*[\\.\\)]\\s*\\*\\s*`, 'i');
+        const mid2Re = new RegExp(`^\\s*${optOpen}(${keyChar})\\s*${optAny}[\\.\\)]\\s*${optClose}\\*\\s*`, 'i');
         if (mid2Re.test(text)) {
           starred = true;
           text = text.replace(mid2Re, '');
           return { starred, cleanText: text.replace(/\s+\*\s*$/, '').trim() };
         }
-        // Strip regular prefix first
-        const normRe = new RegExp(`^\\s*(${keyChar})\\s*[\\.\\)]\\s*`, 'i');
+        // Strip regular prefix first (including optional wrapper tags around key like "<b>A.</b> ")
+        const normRe = new RegExp(`^\\s*${optOpen}(${keyChar})\\s*${optAny}[\\.\\)]\\s*${optClose}`, 'i');
         text = text.replace(normRe, '');
         // 4. Trailing standalone star at the end of option: "Nội dung *" (ignore math like "2 * 3")
         if (/(?:^|\s)\*\s*$/.test(text) || /[^\s\d+\-×÷=*/(]\*\s*$/.test(text)) {
@@ -1890,7 +2141,7 @@ GRANT ALL ON TABLE public.study_categories, public.study_topics, public.lessons,
       // Check whether a rich line's option key letter or entire option body is underlined
       isSegmentKeyOrBodyUnderlined(segments, keyChar) {
         if (!Array.isArray(segments) || segments.length === 0) return false;
-        const nonEmpty = segments.filter(s => String(s.text || '').trim().length > 0);
+        const nonEmpty = segments.filter(s => !s.isTag && String(s.text || '').trim().length > 0);
         if (nonEmpty.length === 0) return false;
 
         // Case A: All non-empty runs of this option are underlined
@@ -1899,6 +2150,7 @@ GRANT ALL ON TABLE public.study_categories, public.study_topics, public.lessons,
         // Case B: Check the specific run containing the leading option letter (e.g. "A", "C", "a", "c")
         let seenLeading = '';
         for (const seg of segments) {
+          if (seg.isTag) continue;
           const t = String(seg.text || '');
           const combined = (seenLeading + t).trimStart();
           const keyIdx = combined.search(new RegExp(`^\\*?\\s*(${keyChar})(?:\\s*\\*?\\s*[\\.\\)]|\\s*$)`, 'i'));
@@ -1913,7 +2165,7 @@ GRANT ALL ON TABLE public.study_categories, public.study_topics, public.lessons,
         return false;
       },
 
-      // Convert HTML pasted text (preserving <u>...</u>) into rich lines
+      // Convert HTML pasted text (preserving <u> for underline detection AND safe inline formatting tags) into rich lines
       htmlToRichLines(htmlStr) {
         const lines = [];
         if (!htmlStr) return lines;
@@ -1921,30 +2173,41 @@ GRANT ALL ON TABLE public.study_categories, public.study_topics, public.lessons,
           .replace(/<\/(?:p|div|li|tr|h[1-6])>/gi, '\n')
           .replace(/<br\s*\/?>/gi, '\n');
         const rawLines = normalized.split(/\r?\n/);
+        const keepInlineRe = /^<(\/?)(b|strong|i|em|sub|sup|mark|code|pre|s|del)\b[^>]*>$/i;
         for (const rLine of rawLines) {
           const segments = [];
           let underlined = false;
+          let inCode = 0;
           const tokenRe = /(<\/?u\b[^>]*>|<[^>]+>|[^<]+)/gi;
           let m;
           while ((m = tokenRe.exec(rLine)) !== null) {
             const tok = m[1];
             if (/^<u\b/i.test(tok)) { underlined = true; continue; }
             if (/^<\/u>/i.test(tok)) { underlined = false; continue; }
+            const km = tok.match(keepInlineRe);
+            if (km) {
+              const slash = km[1];
+              const tag = km[2].toLowerCase();
+              if (tag === 'code' || tag === 'pre') inCode = slash ? Math.max(0, inCode - 1) : inCode + 1;
+              segments.push({ text: `<${slash}${tag}>`, underlined, isTag: true });
+              continue;
+            }
             if (/^<[^>]+>$/.test(tok)) { continue; }
-            const decoded = tok
+            let decoded = tok
               .replace(/&nbsp;/g, ' ')
-              .replace(/&lt;/g, '<')
-              .replace(/&gt;/g, '>')
-              .replace(/&amp;/g, '&')
               .replace(/&quot;/g, '"');
+            if (!inCode) {
+              decoded = decoded.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+            }
             if (decoded) segments.push({ text: decoded, underlined });
           }
           const raw = segments.map(s => s.text).join('').trim();
-          if (raw) {
+          const hasText = segments.some(s => !s.isTag && s.text.trim().length > 0);
+          if (hasText) {
             lines.push({
               raw,
               segments,
-              hasAnyUnderline: segments.some(s => s.underlined && s.text.trim().length > 0),
+              hasAnyUnderline: segments.some(s => !s.isTag && s.underlined && s.text.trim().length > 0),
               hasImage: /<img\b/i.test(rLine)
             });
           }
@@ -2163,11 +2426,14 @@ GRANT ALL ON TABLE public.study_categories, public.study_topics, public.lessons,
 
         for (const line of lines) {
           if (line.hasImage) hasImage = true;
-          const mUp = line.raw.match(mcqRe);
-          const mLo = line.raw.match(tfRe);
+          const matchTarget = Array.isArray(line.segments)
+            ? line.segments.filter(s => !s.isTag).map(s => s.text).join('').trim()
+            : line.raw;
+          const mUp = matchTarget.match(mcqRe);
+          const mLo = matchTarget.match(tfRe);
           if (mUp || mLo) {
             seenOption = true;
-            optLines.push({ keyRaw: (mUp ? mUp[1] : mLo[1]), delim: line.raw.match(/[\.\)]/)?.[0] || '.', line });
+            optLines.push({ keyRaw: (mUp ? mUp[1] : mLo[1]), delim: matchTarget.match(/[\.\)]/)?.[0] || '.', line });
           } else if (!seenOption) {
             qLines.push(line.raw);
           } else if (optLines.length > 0) {
@@ -2388,7 +2654,7 @@ GRANT ALL ON TABLE public.study_categories, public.study_topics, public.lessons,
 
       return `<tr>
         <td class="p-3 font-mono font-bold text-slate-500">${idx + 1}</td>
-        <td class="p-3"><textarea rows="2" onchange="State.parserItems[${idx}].question=this.value" class="w-full px-2 py-1 rounded border border-slate-200 text-xs">${escapeHtml(it.question || '')}</textarea>${(it.warnings||[]).length ? `<div class="text-[10px] text-amber-700 mt-1">${escapeHtml(it.warnings.join(' • '))}</div>` : ''}</td>
+        <td class="p-3"><textarea rows="2" onchange="State.parserItems[${idx}].question=this.value" class="w-full px-2 py-1 rounded border border-slate-200 text-xs">${escapeHtml(it.question || '')}</textarea>${/<|&lt;/.test(it.question || '') ? `<div class="mt-1 px-2 py-1 rounded bg-slate-50 border border-slate-100 text-[11px] rich-content">${renderRichText(it.question)}</div>` : ''}${(it.warnings||[]).length ? `<div class="text-[10px] text-amber-700 mt-1">${escapeHtml(it.warnings.join(' • '))}</div>` : ''}</td>
         <td class="p-3">
           <select onchange="switchParserItemType(${idx},this.value)" class="w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white font-semibold">
             <option value="multiple_choice" ${it.type==='multiple_choice'?'selected':''}>MCQ (A-D)</option>
@@ -2449,7 +2715,8 @@ GRANT ALL ON TABLE public.study_categories, public.study_topics, public.lessons,
       const box = document.getElementById('parserPasteBox');
       const confirmTf = document.getElementById('parserConfirmTf')?.checked;
       const html = box?.innerHTML || '';
-      const richLines = /<u\b/i.test(html) ? QuestionParser.htmlToRichLines(html) : QuestionParser.plainTextToRichLines(box?.innerText || '');
+      const hasRichTag = /<(?:u|b|strong|i|em|sub|sup|code|pre|mark|s|del|table|ul|ol|li)\b/i.test(html);
+      const richLines = hasRichTag ? QuestionParser.htmlToRichLines(html) : QuestionParser.plainTextToRichLines(box?.innerText || '');
       State.parserItems = QuestionParser.parseRichLines(richLines, { confirmTfConvention: confirmTf });
       renderTeacherPanel();
       showToast(`Đã phân tích ${State.parserItems.length} câu hỏi!`);
@@ -2590,7 +2857,7 @@ GRANT ALL ON TABLE public.study_categories, public.study_topics, public.lessons,
             </div>
           </div>
           <div class="max-h-48 overflow-y-auto border border-slate-200 rounded-xl p-2 space-y-1">
-            ${allQs.map(q => `<label class="flex items-start gap-2 p-1.5 rounded hover:bg-slate-50 cursor-pointer"><input type="checkbox" class="qzm-chk mt-0.5" value="${q.id}" ${selected.has(Number(q.id)) ? 'checked' : ''}><span class="truncate"><strong>#${q.id}</strong> [${q.type}] ${escapeHtml(String(q.prompt).replace(/<[^>]+>/g,'').slice(0,90))}</span></label>`).join('')}
+            ${allQs.map(q => `<label class="flex items-start gap-2 p-1.5 rounded hover:bg-slate-50 cursor-pointer"><input type="checkbox" class="qzm-chk mt-0.5" value="${q.id}" ${selected.has(Number(q.id)) ? 'checked' : ''}><span class="truncate"><strong>#${q.id}</strong> [${q.type}] ${escapeHtml(renderPlainPreview(q.prompt, 100))}</span></label>`).join('')}
           </div>
         </div>
         <div class="flex justify-end gap-2 pt-2">

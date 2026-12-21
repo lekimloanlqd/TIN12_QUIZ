@@ -44,7 +44,7 @@
       color: #0F172A;
       -webkit-tap-highlight-color: transparent;
     }
-    .rich-content { line-height: 1.65; word-break: break-word; overflow-x: auto; }
+    .rich-content { line-height: 1.65; overflow-wrap: anywhere; word-break: break-word; }
     .rich-content p { margin: 0.25rem 0; }
     .rich-content p:first-child { margin-top: 0; }
     .rich-content p:last-child { margin-bottom: 0; }
@@ -65,8 +65,22 @@
     .rich-content ol { list-style: decimal; margin: 0.4rem 0 0.4rem 1.35rem; padding-left: 0.25rem; }
     .rich-content li { margin: 0.15rem 0; }
     .rich-content pre { background: #0F172A; color: #F8FAFC; padding: 0.75rem 1rem; border-radius: 0.75rem; overflow-x: auto; font-size: 0.84rem; margin: 0.5rem 0; line-height: 1.55; white-space: pre; }
-    .rich-content code { font-family: 'JetBrains Mono', monospace; font-size: 0.9em; }
-    .rich-content :not(pre) > code { background: #EEF2FF; color: #3730A3; padding: 0.08rem 0.35rem; border-radius: 0.35rem; border: 1px solid #E0E7FF; }
+    .rich-content code { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; }
+    .rich-content :not(pre) > code:not(.code-inline) { background: #EEF2FF; color: #3730A3; padding: 0.08rem 0.35rem; border-radius: 0.35rem; border: 1px solid #E0E7FF; }
+    .code-inline, .rich-content code.code-inline {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.88em;
+      font-weight: 600;
+      background: #F1F5F9;
+      color: #1E293B;
+      border: 1px solid #CBD5E1;
+      border-radius: 0.35rem;
+      padding: 0.06rem 0.35rem;
+      margin: 0 0.1rem;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
     .rich-content pre code { background: transparent; color: inherit; padding: 0; border: 0; border-radius: 0; font-size: inherit; }
     .rich-content img { max-width: 100%; height: auto; border-radius: 0.75rem; margin: 0.5rem 0; border: 1px solid #E2E8F0; }
     .rich-content mark { background: #FEF08A; padding: 0.05rem 0.25rem; border-radius: 0.25rem; }
@@ -647,173 +661,110 @@ DROP POLICY IF EXISTS "Cho phep quan ly bo de" ON public.quizzes;
 CREATE POLICY "Cho phep quan ly bo de" ON public.quizzes FOR ALL USING (true) WITH CHECK (true);
 NOTIFY pgrst, 'reload schema';`;
 
-    // ================= SECURITY & RICH TEXT HELPERS =================
+    // ================= SECURITY & SAFE HTML-TAG RENDER HELPERS =================
     function escapeHtml(val) {
       if (val === null || val === undefined) return '';
       return String(val)
-        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;').replace(/'/g, '&#039;');
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
     }
 
-    const RICH_ALLOWED_TAGS = ['p','div','span','br','hr','b','strong','i','em','u','s','del','ins','sub','sup','ul','ol','li','table','thead','tbody','tfoot','tr','th','td','caption','code','pre','mark','small','blockquote','h1','h2','h3','h4','h5','h6','img','a'];
-    const RICH_ALLOWED_ATTR = ['class','href','target','rel','src','alt','title','width','height','colspan','rowspan','border','cellpadding','cellspacing','align','valign'];
-    const RICH_ALLOWED_TAG_SET = new Set(RICH_ALLOWED_TAGS);
-    const RICH_ALLOWED_ATTR_SET = new Set(RICH_ALLOWED_ATTR);
-    const RICH_BADGE_CLASS = 'px-1.5 py-0.5 mx-0.5 rounded bg-indigo-50 text-brand-700 font-mono font-bold text-[0.88em] border border-indigo-200 inline-block';
-    const RICH_UNPAIRED_CHECK_TAGS = ['p','div','span','a','h1','h2','h3','h4','h5','h6','table','thead','tbody','tfoot','tr','td','th','ul','ol','li','b','i','u','em','strong','s','del','ins','sub','sup','mark','small','blockquote','code','pre'];
+    // Match raw HTML tags/comments/doctype OR already entity-encoded HTML tags (&lt;img ...&gt;)
+    // Supports quoted attributes containing '>' and NEVER creates real <img>, <a>, <audio>, <source>, <table>, etc.
+    const SAFE_HTML_TAG_TOKEN_RE = /(<!--[\s\S]*?-->|<\/?(?:!doctype|doctype|[a-zA-Z][a-zA-Z0-9-]*)(?:\s+(?:"[^"]*"|'[^']*'|[^>"'])*)?\/?>|&lt;(?:!--[\s\S]*?--|\/?(?:!doctype|doctype|[a-zA-Z][a-zA-Z0-9-]*)(?:\s+(?:&quot;[^&]*&quot;|&#0?39;[^&]*&#0?39;|(?!&gt;).)*)?\/?)&gt;)/gi;
 
-    function isSafeTagForBadge(tagHtml) {
-      return !/(?:\bon[a-z]+\s*=|javascript:|vbscript:|data:|src\s*=|href\s*=)/i.test(tagHtml);
+    function decodeTagEntities(encodedTag) {
+      return String(encodedTag)
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&quot;/g, '"')
+        .replace(/&#0?39;/g, "'")
+        .replace(/&amp;/g, '&');
     }
 
-    function escapeCodeBody(raw) {
-      // Escape literal < and > inside <code>/<pre> without double-escaping existing HTML entities like &lt;h1&gt;
-      return String(raw).replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    }
-
-    function fallbackSanitizeHtml(html) {
-      let s = String(html || '');
-      // Strip dangerous paired executable/embedded blocks completely
-      s = s.replace(/<(script|style|iframe|object|embed|svg|math|noscript|form)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '');
-      s = s.replace(/<\/?(?:script|style|iframe|object|embed|svg|math|noscript|form|input|button|textarea|select)\b[^>]*\/?>/gi, '');
-      // Filter remaining tags against strict allowlist and attribute allowlist
-      return s.replace(/<(\/?)([a-z][a-z0-9]*)([^>]*)>/gi, (full, slash, rawTag, rawAttrs) => {
-        const tag = rawTag.toLowerCase();
-        if (!RICH_ALLOWED_TAG_SET.has(tag)) return '';
-        if (slash) return `</${tag}>`;
-        const cleanAttrs = [];
-        const attrRe = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*(?:=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
-        let m;
-        while ((m = attrRe.exec(rawAttrs || '')) !== null) {
-          const name = m[1].toLowerCase();
-          if (!RICH_ALLOWED_ATTR_SET.has(name) || name.startsWith('on')) continue;
-          const val = (m[2] ?? m[3] ?? m[4] ?? '').trim();
-          if ((name === 'href' || name === 'src') && !/^(?:https?:|mailto:|tel:|#|\/|\.\/|\.\.\/)/i.test(val)) continue;
-          cleanAttrs.push(`${name}="${escapeHtml(val)}"`);
-        }
-        if (tag === 'br' || tag === 'hr' || tag === 'img') {
-          return `<${tag}${cleanAttrs.length ? ' ' + cleanAttrs.join(' ') : ''}>`;
-        }
-        return `<${tag}${cleanAttrs.length ? ' ' + cleanAttrs.join(' ') : ''}>`;
-      });
+    function escapePlainChunkWithBreaks(chunk) {
+      // Escape user text strictly before turning normalized \n into trusted <br> tags
+      const lines = String(chunk).split('\n');
+      return lines.map(line => {
+        const escaped = escapeHtml(line);
+        // Preserve leading indentation (tabs or 2+ spaces) safely for code snippets
+        return escaped.replace(/^(?:\t| {2,})/, m => m.replace(/\t/g, '&nbsp;&nbsp;').replace(/ /g, '&nbsp;'));
+      }).join('<br>');
     }
 
     function renderRichText(input) {
       if (input === null || input === undefined) return '';
-      let str = String(input);
-      if (!str.trim()) return '';
-      // Normalize CRLF
-      str = str.replace(/\r\n?/g, '\n');
+      const raw = String(input).replace(/\r\n?/g, '\n');
+      if (!raw.trim()) return '';
 
-      // 1) Protect <pre>...</pre> and <code>...</code> blocks so Tin học 12 badge logic never corrupts code examples
-      let prefix = '__QSRICH_BLK_';
-      while (str.includes(prefix)) prefix += 'X';
-      const blocks = [];
-      const stash = (html) => {
-        const key = `${prefix}${blocks.length}__`;
-        blocks.push(html);
-        return key;
-      };
-
-      // Protect <pre><code>...</code></pre> and standalone <pre>...</pre>
-      str = str.replace(/<pre\b([^>]*)>\s*(?:<code\b([^>]*)>([\s\S]*?)<\/code>\s*|([\s\S]*?))<\/pre\s*>/gi, (m, preAttr, codeAttr, innerCode, innerPre) => {
-        if (innerCode !== undefined) {
-          return stash(`<pre><code>${escapeCodeBody(innerCode)}</code></pre>`);
+      let out = '';
+      let lastIndex = 0;
+      SAFE_HTML_TAG_TOKEN_RE.lastIndex = 0;
+      let match;
+      while ((match = SAFE_HTML_TAG_TOKEN_RE.exec(raw)) !== null) {
+        if (match.index > lastIndex) {
+          out += escapePlainChunkWithBreaks(raw.slice(lastIndex, match.index));
         }
-        return stash(`<pre>${escapeCodeBody(innerPre)}</pre>`);
-      });
-
-      // Protect paired <code>...</code> (skipping unpaired literal mentions like "thẻ <code>")
-      str = str.replace(/<code\b[^>]*>([\s\S]*?)<\/code\s*>/gi, (m, inner) => {
-        return stash(`<code>${escapeCodeBody(inner)}</code>`);
-      });
-
-      // 2) Preserve legitimate standalone document-level tags in Tin học 12 questions
-      str = str.replace(/<\/?(?:!doctype|doctype|html|head|title|meta|link|body)(?:\s+[^>]*)?\/?>/gi, m =>
-        isSafeTagForBadge(m) ? stash(`<code class="${RICH_BADGE_CLASS}">${escapeHtml(m)}</code>`) : m
-      );
-      // For <script> and <style>: ONLY badgeify when completely unpaired (no closing tag) and plain;
-      // paired script/style blocks with closing tags stay raw so DOMPurify strips them completely!
-      ['script','style'].forEach(tag => {
-        const hasClose = new RegExp(`</${tag}\\s*>`, 'i').test(str);
-        if (!hasClose) {
-          const openRe = new RegExp(`<${tag}(?:\\s+[^>]*)?\\/?>`, 'gi');
-          str = str.replace(openRe, m =>
-            isSafeTagForBadge(m) ? stash(`<code class="${RICH_BADGE_CLASS}">${escapeHtml(m)}</code>`) : m
-          );
-        }
-      });
-
-      // 3) Preserve standalone unpaired formatting/structural tags mentioned in Tin học 12 questions (outside code blocks)
-      RICH_UNPAIRED_CHECK_TAGS.forEach(tag => {
-        const openRe = new RegExp('<' + tag + '(\\s+[^>]*)?>', 'gi');
-        const closeRe = new RegExp('</' + tag + '\\s*>', 'gi');
-        const oc = (str.match(openRe) || []).length;
-        const cc = (str.match(closeRe) || []).length;
-        if (oc > 0 && cc === 0) {
-          str = str.replace(openRe, m => isSafeTagForBadge(m) ? stash(`<code class="${RICH_BADGE_CLASS}">${escapeHtml(m)}</code>`) : m);
-        }
-        if (cc > 0 && oc === 0) {
-          str = str.replace(closeRe, m => isSafeTagForBadge(m) ? stash(`<code class="${RICH_BADGE_CLASS}">${escapeHtml(m)}</code>`) : m);
-        }
-      });
-
-      // 4) Preserve raw newlines as <br> without adding extra gaps between block/table/list tags
-      str = str.replace(/(<\/?(?:p|div|ul|ol|li|table|thead|tbody|tfoot|tr|th|td|caption|h[1-6]|blockquote|hr|br)\b[^>]*>)\n+/gi, '$1');
-      str = str.replace(/\n+(<\/?(?:p|div|ul|ol|li|table|thead|tbody|tfoot|tr|th|td|caption|h[1-6]|blockquote|hr)\b[^>]*>)/gi, '$1');
-      str = str.replace(/\n/g, '<br>');
-
-      // 5) Restore protected code & badge blocks before sanitization so everything passes DOMPurify
-      str = str.replace(new RegExp(`${prefix}(\\d+)__`, 'g'), (_, i) => blocks[Number(i)] ?? '');
-
-      if (window.DOMPurify && typeof window.DOMPurify.sanitize === 'function') {
-        return window.DOMPurify.sanitize(str, {
-          ALLOWED_TAGS: RICH_ALLOWED_TAGS,
-          ALLOWED_ATTR: RICH_ALLOWED_ATTR,
-          FORBID_TAGS: ['script','style','iframe','object','embed','form','input','button','textarea','select','svg','math'],
-          FORBID_ATTR: ['onerror','onload','onclick','onmouseover','onfocus','onblur','onchange','onsubmit','style'],
-          ALLOW_DATA_ATTR: false
-        });
+        const tok = match[0];
+        const literalTag = tok.startsWith('&lt;') ? decodeTagEntities(tok) : tok;
+        out += `<code class="code-inline">${escapeHtml(literalTag)}</code>`;
+        lastIndex = SAFE_HTML_TAG_TOKEN_RE.lastIndex;
       }
-      return fallbackSanitizeHtml(str);
+      if (lastIndex < raw.length) {
+        out += escapePlainChunkWithBreaks(raw.slice(lastIndex));
+      }
+      return out;
     }
 
     function renderPlainPreview(input, maxLen = 110) {
       if (input === null || input === undefined) return '';
       let str = String(input).replace(/\r\n?/g, ' ').replace(/\n/g, ' ');
-      // Preserve doc-level tags & unpaired tags as visible literal text before stripping paired formatting wrappers
-      const tokens = [];
-      let prefix = '__QSPREV_';
-      while (str.includes(prefix)) prefix += 'X';
-      const keep = (txt) => {
-        const k = `${prefix}${tokens.length}__`;
-        tokens.push(txt);
-        return k;
-      };
-      str = str.replace(/<\/?(?:!doctype|doctype|html|head|title|meta|link|body|script|style)(?:\s+[^>]*)?\/?>/gi, (m) => {
-        if (/^<script/i.test(m) && /<\/script\s*>/i.test(str)) return '';
-        if (/^<style/i.test(m) && /<\/style\s*>/i.test(str)) return '';
-        return isSafeTagForBadge(m) ? keep(m) : '';
-      });
-      RICH_UNPAIRED_CHECK_TAGS.forEach(tag => {
-        const openRe = new RegExp('<' + tag + '(\\s+[^>]*)?>', 'gi');
-        const closeRe = new RegExp('</' + tag + '\\s*>', 'gi');
-        const oc = (str.match(openRe) || []).length;
-        const cc = (str.match(closeRe) || []).length;
-        if (oc > 0 && cc === 0) str = str.replace(openRe, m => isSafeTagForBadge(m) ? keep(m) : '');
-        if (cc > 0 && oc === 0) str = str.replace(closeRe, m => isSafeTagForBadge(m) ? keep(m) : '');
-      });
-      str = str
-        .replace(/<(script|style|iframe|object|embed|svg|math)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
-        .replace(/<\/(?:p|div|li|tr|td|th|pre|blockquote|h[1-6])>|<br\s*\/?>|<hr\s*\/?>/gi, ' ')
-        .replace(/<[^>]+>/g, '')
-        .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&nbsp;/g, ' ');
-      str = str.replace(new RegExp(`${prefix}(\\d+)__`, 'g'), (_, i) => tokens[Number(i)] ?? '');
-      str = str.replace(/\s+/g, ' ').trim();
+      // Decode entity-encoded tags so plain preview shows literal tags clearly without losing <img>, <audio>, <a>, etc.
+      str = str.replace(/&lt;(?:\/?(?:!doctype|doctype|[a-zA-Z][a-zA-Z0-9-]*)(?:\s+(?:(?!&gt;).)*)?\/?)&gt;/gi, m => decodeTagEntities(m));
+      str = str.replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
       return maxLen && str.length > maxLen ? str.slice(0, maxLen) + '…' : str;
     }
 
-    window.RichTextRenderer = { render: renderRichText, preview: renderPlainPreview, escape: escapeHtml };
+    // Remove leading MCQ option prefix (e.g. "A. ", "*D. ", "D*. ", "D. * ") for student display without touching math like "2 * 3"
+    function stripOptionPrefixForDisplay(opt) {
+      let s = String(opt ?? '').replace(/\r\n?/g, '\n');
+      s = s.replace(/^\s*(?:\*\s*[A-D]\s*[\.\)]|[A-D]\s*\*\s*[\.\)]|[A-D]\s*[\.\)]\s*\*?|\*)\s+/i, '');
+      // Handle compact form with no space after punctuation like "*D.<img...>" or "D.<a...>"
+      s = s.replace(/^\s*(?:\*\s*[A-D]\s*[\.\)]|[A-D]\s*\*\s*[\.\)]|[A-D]\s*[\.\)]\s*\*?)(?=<|[^\s])/i, '');
+      return s;
+    }
+
+    // Remove leading TF statement prefix/marker (e.g. "*b) ", "b*) ", "b) * ", "* ") for student display without touching math
+    function stripStatementPrefixForDisplay(txt) {
+      let s = String(txt ?? '').replace(/\r\n?/g, '\n');
+      s = s.replace(/^\s*(?:\*\s*[a-d]\s*[\.\)]|[a-d]\s*\*\s*[\.\)]|[a-d]\s*[\.\)]\s*\*|\*)\s*/i, '');
+      return s;
+    }
+
+    function updateInlineCodePreview(el, val) {
+      if (!el) return;
+      const box = el.closest('[data-preview-host]')?.querySelector('[data-preview-box]');
+      if (!box) return;
+      const text = String(val || '');
+      if (/<|&lt;|\n/.test(text)) {
+        box.innerHTML = renderRichText(text);
+        box.classList.remove('hidden');
+      } else {
+        box.innerHTML = '';
+        box.classList.add('hidden');
+      }
+    }
+
+    window.RichTextRenderer = {
+      render: renderRichText,
+      preview: renderPlainPreview,
+      escape: escapeHtml,
+      stripOption: stripOptionPrefixForDisplay,
+      stripStatement: stripStatementPrefixForDisplay
+    };
 
     // ================= OFFICIAL THPT 2025 GRADING ENGINE =================
     function gradeQuizAttempt(questions, selectedOptions = {}, trueFalseAnswers = {}) {
@@ -1986,7 +1937,7 @@ NOTIFY pgrst, 'reload schema';`;
           else if (checked && isSel && !isCor) cls = 'border-rose-500 bg-rose-50';
           return `<button type="button" onclick="chooseMcq(${q.id}, ${idx})" class="w-full text-left p-4 rounded-2xl border-2 transition flex items-center gap-3 ${cls}">
             <span class="w-8 h-8 rounded-full ${colors[idx % 4]} text-white font-extrabold text-xs flex items-center justify-center flex-shrink-0">${String.fromCharCode(65 + idx)}</span>
-            <div class="text-sm font-semibold text-slate-800 rich-content flex-1">${renderRichText(String(opt).replace(/^(\s*(?:<(?:p|div|span)\b[^>]*>\s*)*)(?:<(?:b|strong)\b[^>]*>)?[A-D]\.(?:<\/(?:b|strong)>)?\s*/i, '$1'))}</div>
+            <div class="text-sm font-semibold text-slate-800 rich-content flex-1">${renderRichText(stripOptionPrefixForDisplay(opt))}</div>
             ${checked && isCor ? '<i class="fa-solid fa-circle-check text-emerald-600 text-lg"></i>' : ''}
             ${checked && isSel && !isCor ? '<i class="fa-solid fa-circle-xmark text-rose-600 text-lg"></i>' : ''}
           </button>`;
@@ -2013,7 +1964,7 @@ NOTIFY pgrst, 'reload schema';`;
               <span class="text-xs font-bold text-brand-700">Ý ${escapeHtml(st.key)}) ${st.level ? '[' + escapeHtml(st.level) + ']' : ''}</span>
               ${checked ? `<span class="text-xs font-bold ${val === st.isTrue ? 'text-emerald-600' : 'text-rose-600'}">${val === st.isTrue ? '✓ Đúng' : '✗ Chưa đúng'}</span>` : ''}
             </div>
-            <div class="text-sm font-medium text-slate-800 rich-content">${renderRichText(st.text)}</div>
+            <div class="text-sm font-medium text-slate-800 rich-content">${renderRichText(stripStatementPrefixForDisplay(st.text))}</div>
             <div class="grid grid-cols-2 gap-2">
               <button type="button" onclick="chooseTf(${q.id}, '${escapeHtml(st.key)}', true)" class="py-2 rounded-xl border text-xs font-bold transition ${val === true ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'}">ĐÚNG</button>
               <button type="button" onclick="chooseTf(${q.id}, '${escapeHtml(st.key)}', false)" class="py-2 rounded-xl border text-xs font-bold transition ${val === false ? 'bg-rose-600 text-white border-rose-600' : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'}">SAI</button>
@@ -2175,7 +2126,7 @@ NOTIFY pgrst, 'reload schema';`;
             const isCor = oi === q.correctIndex;
             const isPick = oi === chosenOrig;
             const cls = isCor ? 'bg-emerald-100/80 border-emerald-400 text-emerald-900 font-bold' : isPick ? 'bg-rose-100/80 border-rose-400 text-rose-900 font-semibold' : 'bg-white border-slate-200 text-slate-700';
-            return `<div class="p-2 rounded-lg border ${cls} rich-content flex items-start gap-1.5"><span class="font-extrabold flex-shrink-0">${String.fromCharCode(65 + oi)}.</span><span class="flex-1">${renderRichText(String(o).replace(/^(\s*(?:<(?:p|div|span)\b[^>]*>\s*)*)(?:<(?:b|strong)\b[^>]*>)?[A-D]\.(?:<\/(?:b|strong)>)?\s*/i, '$1'))}</span>${isCor ? '<span class="text-emerald-700 flex-shrink-0">✓</span>' : isPick ? '<span class="text-rose-700 flex-shrink-0">✗</span>' : ''}</div>`;
+            return `<div class="p-2 rounded-lg border ${cls} rich-content flex items-start gap-1.5"><span class="font-extrabold flex-shrink-0">${String.fromCharCode(65 + oi)}.</span><span class="flex-1">${renderRichText(stripOptionPrefixForDisplay(o))}</span>${isCor ? '<span class="text-emerald-700 flex-shrink-0">✓</span>' : isPick ? '<span class="text-rose-700 flex-shrink-0">✗</span>' : ''}</div>`;
           }).join('')}</div>`;
         } else {
           const qTf = tfAns[q.id] || {};
@@ -2184,7 +2135,7 @@ NOTIFY pgrst, 'reload schema';`;
             const picked = qTf[st.key];
             const stOk = picked === st.isTrue;
             return `<div class="p-2 rounded-lg border ${stOk ? 'bg-emerald-50 border-emerald-200' : 'bg-white border-slate-200'} flex items-start justify-between gap-2">
-              <div class="rich-content flex-1"><strong>${escapeHtml(st.key)})</strong> ${renderRichText(st.text)}</div>
+              <div class="rich-content flex-1"><strong>${escapeHtml(st.key)})</strong> ${renderRichText(stripStatementPrefixForDisplay(st.text))}</div>
               <div class="flex-shrink-0 text-[11px] font-bold ${stOk ? 'text-emerald-700' : 'text-rose-600'}">${picked === undefined ? 'Chưa chọn' : picked ? 'Chọn: Đúng' : 'Chọn: Sai'} • ĐA: ${st.isTrue ? 'Đúng' : 'Sai'}</div>
             </div>`;
           }).join('')}</div>`;
@@ -2362,6 +2313,17 @@ NOTIFY pgrst, 'reload schema';`;
         parts.push(`<div class="p-2 rounded-lg bg-indigo-50/70 border border-indigo-100 mb-2"><div class="font-bold text-brand-700 text-xs">${renderRichText(ctxTitle)}</div><div class="text-xs text-slate-600">${renderRichText(ctxDesc)}</div></div>`);
       }
       parts.push(`<div class="font-bold text-slate-900">${renderRichText(prompt) || '<span class="text-slate-400 italic">Xem trước nội dung câu hỏi…</span>'}</div>`);
+      if (isTf) {
+        const stLines = [0,1,2,3].map(i => ({ key: ['a','b','c','d'][i], val: document.getElementById('qmStText' + i)?.value || '' })).filter(x => x.val.trim());
+        if (stLines.length) {
+          parts.push(`<div class="mt-2 space-y-1 text-xs">${stLines.map(x => `<div class="px-2 py-1 rounded bg-white border border-slate-200"><strong>${x.key})</strong> ${renderRichText(stripStatementPrefixForDisplay(x.val))}</div>`).join('')}</div>`);
+        }
+      } else {
+        const optLines = [0,1,2,3].map(i => ({ key: String.fromCharCode(65 + i), val: document.getElementById('qmOpt' + i)?.value || '' })).filter(x => x.val.trim());
+        if (optLines.length) {
+          parts.push(`<div class="mt-2 grid sm:grid-cols-2 gap-1 text-xs">${optLines.map(x => `<div class="px-2 py-1 rounded bg-white border border-slate-200"><strong>${x.key}.</strong> ${renderRichText(stripOptionPrefixForDisplay(x.val))}</div>`).join('')}</div>`);
+        }
+      }
       if (exp) parts.push(`<div class="text-xs text-slate-500 mt-1.5 pt-1.5 border-t border-slate-200">💡 ${renderRichText(exp)}</div>`);
       box.innerHTML = parts.join('');
     }
@@ -2379,11 +2341,11 @@ NOTIFY pgrst, 'reload schema';`;
           <div><label class="font-bold block mb-1">Bài học</label><select id="qmLesson" class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white">${lessons.map(l=>`<option value="${escapeHtml(l.id)}" ${q?.lessonId===l.id?'selected':''}>${escapeHtml(l.title)}</option>`).join('')}</select></div>
         </div>
         <div>
-          <label class="font-bold block mb-1">Nội dung câu hỏi (hỗ trợ HTML: &lt;b&gt;, &lt;i&gt;, &lt;u&gt;, &lt;sub&gt;, &lt;sup&gt;, &lt;ul&gt;, &lt;table&gt;, &lt;pre&gt;&lt;code&gt;…) *</label>
+          <label class="font-bold block mb-1">Nội dung câu hỏi (mã thẻ HTML như &lt;img&gt;, &lt;a&gt;, &lt;audio&gt;, &lt;source&gt;, &lt;table&gt;… được hiển thị an toàn dạng mã) *</label>
           <textarea id="qmPrompt" rows="3" oninput="updateQuestionModalPreview()" class="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono text-xs">${escapeHtml(q?.prompt || '')}</textarea>
         </div>
         <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
-          <div class="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Xem trước hiển thị thực tế</div>
+          <div class="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Xem trước hiển thị an toàn (không thực thi HTML)</div>
           <div id="qmPreview" class="rich-content text-sm"></div>
         </div>
         <div class="grid sm:grid-cols-2 gap-3">
@@ -2392,20 +2354,20 @@ NOTIFY pgrst, 'reload schema';`;
         </div>
         <div id="qmMcqFields" class="${isTf ? 'hidden' : ''} space-y-3">
           <div class="grid sm:grid-cols-2 gap-2">
-            ${[0,1,2,3].map(i=>`<div><label class="font-bold block mb-1">Phương án ${String.fromCharCode(65+i)}</label><input id="qmOpt${i}" value="${escapeHtml(q?.options?.[i] || '')}" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"></div>`).join('')}
+            ${[0,1,2,3].map(i=>`<div><label class="font-bold block mb-1">Phương án ${String.fromCharCode(65+i)}</label><input id="qmOpt${i}" oninput="updateQuestionModalPreview()" value="${escapeHtml(q?.options?.[i] || '')}" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono"></div>`).join('')}
           </div>
           <div><label class="font-bold block mb-1">Đáp án đúng (MCQ)</label><select id="qmCorrect" class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white">${[0,1,2,3].map(i=>`<option value="${i}" ${q?.correctIndex===i?'selected':''}>${String.fromCharCode(65+i)}</option>`).join('')}</select></div>
         </div>
         <div id="qmTfFields" class="${isTf ? '' : 'hidden'} space-y-2.5">
           <div class="grid sm:grid-cols-2 gap-2">
             <div><label class="font-bold block mb-1">Tiêu đề bối cảnh (tùy chọn)</label><input id="qmCtxTitle" oninput="updateQuestionModalPreview()" value="${escapeHtml(q?.contextTitle || '')}" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"></div>
-            <div><label class="font-bold block mb-1">Mô tả bối cảnh (hỗ trợ HTML)</label><input id="qmCtxDesc" oninput="updateQuestionModalPreview()" value="${escapeHtml(q?.contextDesc || '')}" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"></div>
+            <div><label class="font-bold block mb-1">Mô tả bối cảnh (hiển thị an toàn)</label><input id="qmCtxDesc" oninput="updateQuestionModalPreview()" value="${escapeHtml(q?.contextDesc || '')}" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs"></div>
           </div>
           <div class="space-y-2">
             ${stList.map((st, i) => `<div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
               <div class="flex items-center gap-2">
                 <span class="font-extrabold text-brand-700 w-5">${st.key})</span>
-                <input id="qmStText${i}" value="${escapeHtml(st.text || '')}" placeholder="Nội dung phát biểu ${st.key} (hỗ trợ HTML)" class="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs">
+                <input id="qmStText${i}" oninput="updateQuestionModalPreview()" value="${escapeHtml(st.text || '')}" placeholder="Nội dung phát biểu ${st.key} (giữ nguyên mã thẻ HTML)" class="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-mono">
                 <select id="qmStTrue${i}" class="px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-bold"><option value="true" ${st.isTrue?'selected':''}>Đúng</option><option value="false" ${!st.isTrue?'selected':''}>Sai</option></select>
               </div>
               <div class="grid grid-cols-3 gap-2 pl-7">
@@ -2499,14 +2461,27 @@ NOTIFY pgrst, 'reload schema';`;
             const wb = window.XLSX.read(e.target.result, { type: 'array' });
             const sheet = wb.Sheets[wb.SheetNames[0]];
             const rows = window.XLSX.utils.sheet_to_json(sheet);
-            imported = rows.map(r => ({
-              type: String(r.Loai || r.type || 'MCQ').toUpperCase() === 'TF' ? 'TF' : 'MCQ',
-              level: r.MucDo || r.level || 'Nhận biết',
-              prompt: String(r.NoiDung || r.prompt || '').trim(),
-              options: [r.A || '', r.B || '', r.C || '', r.D || ''].map(String),
-              correctIndex: Math.max(0, ['A','B','C','D'].indexOf(String(r.DapAnDung || 'A').trim().toUpperCase())),
-              explanation: String(r.GiaiThich || r.explanation || '')
-            })).filter(x => x.prompt);
+            imported = rows.map(r => {
+              const type = String(r.Loai || r.type || 'MCQ').toUpperCase() === 'TF' ? 'TF' : 'MCQ';
+              const rawOpts = [r.A || '', r.B || '', r.C || '', r.D || ''].map(v => String(v).replace(/\r\n?/g, '\n'));
+              let detectedIdx = -1;
+              const options = rawOpts.map((optStr, i) => {
+                const key = String.fromCharCode(65 + i);
+                const info = QuestionParser.detectStarAndStrip(optStr, key);
+                if (info.starred && detectedIdx < 0) detectedIdx = i;
+                return info.starred ? `${key}. ${info.cleanText}` : optStr;
+              });
+              const explicitAns = String(r.DapAnDung || '').trim().toUpperCase();
+              const explicitIdx = ['A','B','C','D'].indexOf(explicitAns);
+              return {
+                type,
+                level: r.MucDo || r.level || 'Nhận biết',
+                prompt: String(r.NoiDung || r.prompt || '').replace(/\r\n?/g, '\n').trim(),
+                options,
+                correctIndex: explicitIdx >= 0 ? explicitIdx : (detectedIdx >= 0 ? detectedIdx : 0),
+                explanation: String(r.GiaiThich || r.explanation || '').replace(/\r\n?/g, '\n')
+              };
+            }).filter(x => x.prompt);
           }
           const list = Store.getQuestions();
           const existingPrompts = new Set(list.map(x => normalizeStr(x.prompt)));
@@ -2600,21 +2575,24 @@ NOTIFY pgrst, 'reload schema';`;
         return false;
       },
 
-      // Convert HTML pasted text (preserving <u> for underline detection AND safe inline formatting tags) into rich lines
+      // Convert HTML pasted text (preserving <u> for underline detection AND keeping literal HTML tags like <img>, <a>, <audio>, <source>, <table> intact)
       htmlToRichLines(htmlStr) {
         const lines = [];
         if (!htmlStr) return lines;
         const normalized = String(htmlStr)
+          .replace(/\r\n?/g, '\n')
           .replace(/<\/(?:p|div|li|tr|h[1-6])>/gi, '\n')
           .replace(/<br\s*\/?>/gi, '\n');
-        const rawLines = normalized.split(/\r?\n/);
+        const rawLines = normalized.split('\n');
         const keepInlineRe = /^<(\/?)(b|strong|i|em|sub|sup|mark|code|pre|s|del)\b[^>]*>$/i;
+        // Wrapper tags injected by contenteditable / Word / Google Docs around paragraphs (actual user tags pasted as text arrive as &lt;p&gt;, &lt;div&gt;, etc.)
+        const layoutWrapperTagRe = /^<\/?(?:p|div|li|tr|td|th|tbody|thead|tfoot|ul|ol|h[1-6]|span|font|o:p|xml|meta|head|body|html)\b[^>]*>$/i;
+        const tokenRe = /(<\/?u\b[^>]*>|<!--[\s\S]*?-->|<\/?[a-zA-Z!][a-zA-Z0-9-]*(?:\s+(?:"[^"]*"|'[^']*'|[^>"'])*)?\/?>|[^<]+|<)/gi;
         for (const rLine of rawLines) {
           const segments = [];
           let underlined = false;
-          let inCode = 0;
-          const tokenRe = /(<\/?u\b[^>]*>|<[^>]+>|[^<]+)/gi;
           let m;
+          tokenRe.lastIndex = 0;
           while ((m = tokenRe.exec(rLine)) !== null) {
             const tok = m[1];
             if (/^<u\b/i.test(tok)) { underlined = true; continue; }
@@ -2623,27 +2601,32 @@ NOTIFY pgrst, 'reload schema';`;
             if (km) {
               const slash = km[1];
               const tag = km[2].toLowerCase();
-              if (tag === 'code' || tag === 'pre') inCode = slash ? Math.max(0, inCode - 1) : inCode + 1;
               segments.push({ text: `<${slash}${tag}>`, underlined, isTag: true });
               continue;
             }
-            if (/^<[^>]+>$/.test(tok)) { continue; }
-            let decoded = tok
-              .replace(/&nbsp;/g, ' ')
-              .replace(/&quot;/g, '"');
-            if (!inCode) {
-              decoded = decoded.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+            if (layoutWrapperTagRe.test(tok)) { continue; }
+            // Preserve literal tags such as <img ...>, <a ...>, </a>, <audio ...>, <source ...>, <video ...>, <input ...>, <table>, <hr>, <script>, <style>, <iframe>
+            if (/^(?:<!--|<\/?[a-zA-Z!][a-zA-Z0-9-]*\b)/.test(tok) && tok.endsWith('>')) {
+              segments.push({ text: tok, underlined, isTag: false });
+              continue;
             }
-            if (decoded) segments.push({ text: decoded, underlined });
+            const decoded = tok
+              .replace(/&nbsp;/g, ' ')
+              .replace(/&quot;/g, '"')
+              .replace(/&#0?39;/g, "'")
+              .replace(/&lt;/g, '<')
+              .replace(/&gt;/g, '>')
+              .replace(/&amp;/g, '&');
+            if (decoded) segments.push({ text: decoded, underlined, isTag: false });
           }
-          const raw = segments.map(s => s.text).join('').trim();
+          const raw = segments.map(s => s.text).join('').trimEnd();
           const hasText = segments.some(s => !s.isTag && s.text.trim().length > 0);
           if (hasText) {
             lines.push({
-              raw,
+              raw: raw.replace(/^\s+/, m => m.length >= 2 ? m : ''),
               segments,
               hasAnyUnderline: segments.some(s => !s.isTag && s.underlined && s.text.trim().length > 0),
-              hasImage: /<img\b/i.test(rLine)
+              hasImage: false
             });
           }
         }
@@ -2652,15 +2635,19 @@ NOTIFY pgrst, 'reload schema';`;
 
       plainTextToRichLines(text) {
         return String(text || '')
-          .split(/\r?\n/)
+          .replace(/\r\n?/g, '\n')
+          .split('\n')
           .map(l => l.trimEnd())
           .filter(l => l.trim().length > 0)
-          .map(raw => ({
-            raw: raw.trim(),
-            segments: [{ text: raw.trim(), underlined: false }],
-            hasAnyUnderline: false,
-            hasImage: false
-          }));
+          .map(raw => {
+            const clean = raw.replace(/^\s+/, m => m.length >= 2 ? m : '');
+            return {
+              raw: clean,
+              segments: [{ text: clean, underlined: false, isTag: false }],
+              hasAnyUnderline: false,
+              hasImage: false
+            };
+          });
       },
 
       // Parse .docx directly from OOXML word/document.xml using JSZip + DOMParser
@@ -3073,9 +3060,22 @@ NOTIFY pgrst, 'reload schema';`;
       };
 
       const optsHtml = it.type === 'multiple_choice'
-        ? (it.options || []).map((o, oi) => `<div class="flex items-center gap-1.5 mb-1"><span class="font-bold text-slate-600 w-4">${o.key}.</span><input value="${escapeHtml(o.text)}" onchange="State.parserItems[${idx}].options[${oi}].text=this.value" class="flex-1 px-2 py-1 rounded border border-slate-200 text-xs"></div>`).join('')
+        ? (it.options || []).map((o, oi) => `<div class="mb-1.5" data-preview-host>
+            <div class="flex items-center gap-1.5">
+              <span class="font-bold text-slate-600 w-4 flex-shrink-0">${o.key}.</span>
+              <input value="${escapeHtml(o.text)}" oninput="State.parserItems[${idx}].options[${oi}].text=this.value;updateInlineCodePreview(this,this.value)" class="flex-1 px-2 py-1 rounded border border-slate-200 text-xs font-mono">
+            </div>
+            <div data-preview-box class="${/<|&lt;|\n/.test(o.text || '') ? '' : 'hidden '}ml-5 mt-0.5 px-2 py-0.5 rounded bg-slate-50 border border-slate-100 text-[11px] rich-content">${/<|&lt;|\n/.test(o.text || '') ? renderRichText(o.text) : ''}</div>
+          </div>`).join('')
         : it.type === 'true_false'
-          ? (it.statements || []).map((s, si) => `<div class="flex items-center gap-1.5 mb-1"><span class="font-bold text-slate-600 w-4">${s.key})</span><input value="${escapeHtml(s.text)}" onchange="State.parserItems[${idx}].statements[${si}].text=this.value" class="flex-1 px-2 py-1 rounded border border-slate-200 text-xs"><select onchange="updateParserTfAns(${idx},${si},this.value)" class="px-1.5 py-1 rounded border border-slate-200 text-[11px] font-bold bg-white"><option value="" ${s.answer===null?'selected':''}>?</option><option value="true" ${s.answer===true?'selected':''}>Đúng</option><option value="false" ${s.answer===false?'selected':''}>Sai</option></select></div>`).join('')
+          ? (it.statements || []).map((s, si) => `<div class="mb-1.5" data-preview-host>
+            <div class="flex items-center gap-1.5">
+              <span class="font-bold text-slate-600 w-4 flex-shrink-0">${s.key})</span>
+              <input value="${escapeHtml(s.text)}" oninput="State.parserItems[${idx}].statements[${si}].text=this.value;updateInlineCodePreview(this,this.value)" class="flex-1 px-2 py-1 rounded border border-slate-200 text-xs font-mono">
+              <select onchange="updateParserTfAns(${idx},${si},this.value)" class="px-1.5 py-1 rounded border border-slate-200 text-[11px] font-bold bg-white"><option value="" ${s.answer===null?'selected':''}>?</option><option value="true" ${s.answer===true?'selected':''}>Đúng</option><option value="false" ${s.answer===false?'selected':''}>Sai</option></select>
+            </div>
+            <div data-preview-box class="${/<|&lt;|\n/.test(s.text || '') ? '' : 'hidden '}ml-5 mt-0.5 px-2 py-0.5 rounded bg-slate-50 border border-slate-100 text-[11px] rich-content">${/<|&lt;|\n/.test(s.text || '') ? renderRichText(s.text) : ''}</div>
+          </div>`).join('')
           : `<div class="text-slate-500 italic">Không nhận diện đủ 4 ý</div>`;
 
       const ansCtrl = it.type === 'multiple_choice'
@@ -3089,7 +3089,12 @@ NOTIFY pgrst, 'reload schema';`;
 
       return `<tr>
         <td class="p-3 font-mono font-bold text-slate-500">${idx + 1}</td>
-        <td class="p-3"><textarea rows="2" onchange="State.parserItems[${idx}].question=this.value" class="w-full px-2 py-1 rounded border border-slate-200 text-xs">${escapeHtml(it.question || '')}</textarea>${/<|&lt;/.test(it.question || '') ? `<div class="mt-1 px-2 py-1 rounded bg-slate-50 border border-slate-100 text-[11px] rich-content">${renderRichText(it.question)}</div>` : ''}${(it.warnings||[]).length ? `<div class="text-[10px] text-amber-700 mt-1">${escapeHtml(it.warnings.join(' • '))}</div>` : ''}</td>
+        <td class="p-3" data-preview-host>
+          <div class="text-[10px] font-bold text-slate-400 uppercase mb-0.5">Raw text</div>
+          <textarea rows="2" oninput="State.parserItems[${idx}].question=this.value;updateInlineCodePreview(this,this.value)" class="w-full px-2 py-1 rounded border border-slate-200 text-xs font-mono">${escapeHtml(it.question || '')}</textarea>
+          <div data-preview-box class="${/<|&lt;|\n/.test(it.question || '') ? '' : 'hidden '}mt-1 px-2 py-1 rounded bg-slate-50 border border-slate-200 text-[11px] rich-content">${/<|&lt;|\n/.test(it.question || '') ? renderRichText(it.question) : ''}</div>
+          ${(it.warnings||[]).length ? `<div class="text-[10px] text-amber-700 mt-1">${escapeHtml(it.warnings.join(' • '))}</div>` : ''}
+        </td>
         <td class="p-3">
           <select onchange="switchParserItemType(${idx},this.value)" class="w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white font-semibold">
             <option value="multiple_choice" ${it.type==='multiple_choice'?'selected':''}>MCQ (A-D)</option>
@@ -3150,8 +3155,8 @@ NOTIFY pgrst, 'reload schema';`;
       const box = document.getElementById('parserPasteBox');
       const confirmTf = document.getElementById('parserConfirmTf')?.checked;
       const html = box?.innerHTML || '';
-      const hasRichTag = /<(?:u|b|strong|i|em|sub|sup|code|pre|mark|s|del|table|ul|ol|li)\b/i.test(html);
-      const richLines = hasRichTag ? QuestionParser.htmlToRichLines(html) : QuestionParser.plainTextToRichLines(box?.innerText || '');
+      const hasRichTag = /<(?:u|b|strong|i|em|sub|sup|code|pre|mark|s|del|img|a|audio|video|source|input|iframe|script|style|hr)\b/i.test(html);
+      const richLines = hasRichTag ? QuestionParser.htmlToRichLines(html) : QuestionParser.plainTextToRichLines((box?.innerText || '').replace(/\r\n?/g, '\n'));
       State.parserItems = QuestionParser.parseRichLines(richLines, { confirmTfConvention: confirmTf });
       renderTeacherPanel();
       showToast(`Đã phân tích ${State.parserItems.length} câu hỏi!`);

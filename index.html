@@ -2924,7 +2924,18 @@ GRANT ALL ON TABLE public.study_categories, public.study_topics, public.lessons,
 
     // ---------- 8. ROOMS & CLASS GRADEBOOK ----------
     function getRoomLink(room) {
-      return `${window.location.origin}/room/${encodeURIComponent(room.roomCode)}`;
+      const code = String(room.roomCode || '').trim();
+      try {
+        const url = new URL(window.location.href);
+        url.hash = '';
+        url.search = '';
+        url.pathname = (url.pathname || '/').replace(/\/room\/[^/]*\/?$/i, '/').replace(/\/index\.html$/i, '/') || '/';
+        if (!url.pathname.endsWith('/')) url.pathname += '/';
+        url.searchParams.set('room', code);
+        return url.toString();
+      } catch (e) {
+        return `${window.location.origin}/?room=${encodeURIComponent(code)}`;
+      }
     }
     function renderTRooms(el) {
       if (State.activeReportRoomId) return renderRoomReportView(el, State.activeReportRoomId);

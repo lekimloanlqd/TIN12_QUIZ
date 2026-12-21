@@ -628,7 +628,7 @@ CREATE TABLE IF NOT EXISTS public.quiz_questions (
 );
 ALTER TABLE public.quiz_questions ADD COLUMN IF NOT EXISTS images JSONB DEFAULT '[]'::jsonb;
 CREATE TABLE IF NOT EXISTS public.question_images (
-  image_id TEXT PRIMARY KEY, exam_id TEXT DEFAULT 'bank', question_id BIGINT, storage_path TEXT, image_url TEXT NOT NULL, file_name TEXT, file_type TEXT, width INTEGER, height INTEGER, position TEXT DEFAULT 'after_question', alt TEXT, caption TEXT, align TEXT DEFAULT 'center', width_pct INTEGER DEFAULT 100, uploaded_at TIMESTAMPTZ DEFAULT NOW()
+  image_id TEXT PRIMARY KEY, exam_id TEXT DEFAULT 'bank', question_id BIGINT, storage_path TEXT, image_url TEXT NOT NULL, file_name TEXT, file_type TEXT, file_size BIGINT DEFAULT 0, width INTEGER, height INTEGER, position TEXT DEFAULT 'after_question', alt TEXT, alt_text TEXT, caption TEXT, align TEXT DEFAULT 'center', width_pct INTEGER DEFAULT 100, order_index INTEGER DEFAULT 0, uploaded_at TIMESTAMPTZ DEFAULT NOW()
 );
 CREATE TABLE IF NOT EXISTS public.student_attempts (
   id TEXT PRIMARY KEY, student_name TEXT NOT NULL, class_name TEXT NOT NULL, room_id TEXT, room_code TEXT, quiz_id TEXT, module_type TEXT DEFAULT 'LESSON', participation_type TEXT DEFAULT 'GUEST', score NUMERIC(6,2) NOT NULL, max_score NUMERIC(6,2), normalized_score NUMERIC(4,2), correct_count INTEGER NOT NULL, incorrect_count INTEGER, total_points INTEGER NOT NULL, accuracy_rate NUMERIC(5,2) NOT NULL, duration_seconds INTEGER NOT NULL, completion_status TEXT DEFAULT 'COMPLETED', started_at BIGINT, submitted_at BIGINT NOT NULL, practice_mode TEXT DEFAULT 'INSTANT', session_data JSONB, created_at TIMESTAMPTZ DEFAULT NOW()
@@ -649,16 +649,32 @@ CREATE TABLE IF NOT EXISTS public.question_images (
   image_url TEXT NOT NULL,
   file_name TEXT,
   file_type TEXT,
+  file_size BIGINT DEFAULT 0,
   width INTEGER,
   height INTEGER,
   position TEXT DEFAULT 'after_question',
   alt TEXT,
+  alt_text TEXT,
   caption TEXT,
   align TEXT DEFAULT 'center',
   width_pct INTEGER DEFAULT 100,
+  order_index INTEGER DEFAULT 0,
   uploaded_at TIMESTAMPTZ DEFAULT NOW()
 );
+ALTER TABLE public.question_images ADD COLUMN IF NOT EXISTS file_size BIGINT DEFAULT 0;
+ALTER TABLE public.question_images ADD COLUMN IF NOT EXISTS alt_text TEXT;
+ALTER TABLE public.question_images ADD COLUMN IF NOT EXISTS order_index INTEGER DEFAULT 0;
+ALTER TABLE public.question_images ADD COLUMN IF NOT EXISTS storage_path TEXT;
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_question_images_question_id') THEN
+    ALTER TABLE public.question_images ADD CONSTRAINT fk_question_images_question_id FOREIGN KEY (question_id) REFERENCES public.quiz_questions(id) ON DELETE CASCADE;
+  END IF;
+EXCEPTION WHEN OTHERS THEN NULL;
+END $$;
 CREATE INDEX IF NOT EXISTS idx_question_images_qid ON public.question_images (question_id);
+CREATE INDEX IF NOT EXISTS idx_question_images_exam ON public.question_images (exam_id);
+CREATE INDEX IF NOT EXISTS idx_question_images_storage_path ON public.question_images (storage_path);
 GRANT USAGE ON SCHEMA public TO anon, authenticated;
 GRANT ALL ON TABLE public.quiz_questions, public.question_images TO anon, authenticated;
 ALTER TABLE public.question_images ENABLE ROW LEVEL SECURITY;
@@ -887,12 +903,16 @@ NOTIFY pgrst, 'reload schema';`;
             widthPct,
             fileName: String(im.fileName || im.file_name || ''),
             fileType: String(im.fileType || im.file_type || 'image/png'),
+            fileSize: Number(im.fileSize || im.file_size) || 0,
             width: Number(im.width) || 0,
             height: Number(im.height) || 0,
+            orderIndex: Number.isFinite(Number(im.orderIndex ?? im.order_index)) ? Number(im.orderIndex ?? im.order_index) : idx,
             uploadedAt: im.uploadedAt || im.uploaded_at || '',
+            _uploadStatus: im._uploadStatus || (im._pendingUpload ? 'pending_retry' : 'uploaded'),
             _pendingUpload: Boolean(im._pendingUpload)
           });
         });
+        out.sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0));
         const legacy = String(q?.imageUrl || q?.image_url || '').trim();
         if (legacy && !out.some(im => im.url === legacy)) {
           out.unshift({
@@ -906,9 +926,12 @@ NOTIFY pgrst, 'reload schema';`;
             widthPct: 100,
             fileName: '',
             fileType: '',
+            fileSize: 0,
             width: 0,
             height: 0,
+            orderIndex: -1,
             uploadedAt: '',
+            _uploadStatus: 'uploaded',
             _pendingUpload: false
           });
         }
@@ -917,6 +940,44 @@ NOTIFY pgrst, 'reload schema';`;
       isSafeUrl(url) {
         const s = String(url || '').trim();
         return /^(?:https?:\/\/|\/|\.\/|\.\.\/|data:image\/(?:png|jpeg|jpg|webp|gif);base64,)/i.test(s);
+      },
+      isDurableUrl(url) {
+        const s = String(url || '').trim();
+        return /^(?:https?:\/\/|\/|\.\/|\.\.\/)/i.test(s);
+      },
+      recordError(imgEl) {
+        const src = imgEl?.getAttribute?.('src') || '';
+        const alt = imgEl?.getAttribute?.('alt') || 'Hình minh họa';
+        if (!src) return;
+        if (!Array.isArray(State.imageLoadErrors)) State.imageLoadErrors = [];
+        if (!State.imageLoadErrors.some(e => e.url === src)) {
+          State.imageLoadErrors.push({ url: src, alt, time: new Date().toISOString() });
+        }
+        console.warn('[Quiz Smart] Không tải được hình ảnh:', src, alt);
+      },
+      retryLoad(btnEl) {
+        const frame = btnEl?.closest?.('.question-image-frame');
+        if (!frame) return;
+        const img = frame.querySelector('img');
+        const errBox = frame.querySelector('.question-image-error');
+        if (!img) return;
+        const rawSrc = img.getAttribute('data-orig-src') || img.getAttribute('src') || '';
+        if (!rawSrc) return;
+        if (errBox) errBox.classList.add('hidden');
+        img.style.display = 'block';
+        if (/^https?:\/\//i.test(rawSrc)) {
+          const sep = rawSrc.includes('?') ? '&' : '?';
+          img.src = `${rawSrc}${sep}_retry=${Date.now()}`;
+        } else {
+          img.src = '';
+          img.src = rawSrc;
+        }
+      },
+      renderStatusBadge(im) {
+        if (im?._uploadStatus === 'uploading') return '<strong class="text-sky-700">• Đang tải lên…</strong>';
+        if (im?._uploadStatus === 'failed') return '<strong class="text-rose-700">• Tải lên thất bại</strong>';
+        if (im?._pendingUpload || im?._uploadStatus === 'pending_retry') return '<strong class="text-amber-700">• Chờ thử lại (chưa lên Storage)</strong>';
+        return '<strong class="text-emerald-700">• Đã lưu thành công</strong>';
       },
       renderBlock(images, position, extraClass = '') {
         const matched = (images || []).filter(im => (im.position || 'after_question') === position && im.url && this.isSafeUrl(im.url));
@@ -929,12 +990,15 @@ NOTIFY pgrst, 'reload schema';`;
           const safeCap = escapeHtml(im.caption || '');
           return `<figure class="question-image-wrap ${alignCls}">
             <div class="question-image-frame" style="width:${wp}%;max-width:100%;" data-lb-alt="${safeAlt}" data-lb-caption="${safeCap}" onclick="openImageLightboxFromEl(this)" title="Nhấn để phóng to hình ảnh">
-              <img src="${safeUrl}" alt="${safeAlt}" loading="lazy" class="question-image" onerror="this.style.display='none';this.nextElementSibling.classList.remove('hidden');">
-              <div class="hidden p-4 text-center text-xs text-rose-700 bg-rose-50 rounded-lg border border-rose-200"><i class="fa-solid fa-triangle-exclamation mr-1"></i>Không tải được hình ảnh (${safeAlt}). Vui lòng kiểm tra quyền truy cập hoặc đường dẫn ảnh.</div>
+              <img src="${safeUrl}" data-orig-src="${safeUrl}" alt="${safeAlt}" loading="lazy" class="question-image" onerror="this.style.display='none';this.nextElementSibling.classList.remove('hidden');QuestionImages.recordError(this);">
+              <div class="question-image-error hidden p-4 text-center text-xs text-rose-700 bg-rose-50 rounded-lg border border-rose-200 space-y-2">
+                <div><i class="fa-solid fa-triangle-exclamation mr-1"></i>Không tải được hình ảnh (${safeAlt}). Nội dung câu hỏi vẫn được giữ nguyên.</div>
+                <button type="button" onclick="event.stopPropagation();QuestionImages.retryLoad(this);" class="px-3 py-1 rounded-lg bg-white border border-rose-300 text-rose-700 font-bold hover:bg-rose-100"><i class="fa-solid fa-rotate-right mr-1"></i>Tải lại ảnh</button>
+              </div>
               <span class="question-image-zoom-hint"><i class="fa-solid fa-expand mr-1"></i>Phóng to</span>
             </div>
             ${im.caption ? `<figcaption class="question-image-caption">${safeCap}</figcaption>` : ''}
-            ${im._pendingUpload ? `<span class="mt-1 px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">Chưa tải lên Cloud Storage</span>` : ''}
+            ${im._pendingUpload ? `<span class="mt-1 px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">Chờ tải lên Cloud Storage</span>` : ''}
           </figure>`;
         }).join('')}</div>`;
       },
@@ -1011,12 +1075,14 @@ NOTIFY pgrst, 'reload schema';`;
           width = tw;
           height = th;
         }
+        const finalBlob = this.dataUrlToBlob(finalDataUrl);
         return {
           imageId: this.makeId('IMG'),
           url: finalDataUrl,
-          blob: this.dataUrlToBlob(finalDataUrl),
+          blob: finalBlob,
           fileName: fileName || `image.${this.extFromMime(finalType)}`,
           fileType: finalType,
+          fileSize: finalBlob.size || 0,
           width,
           height,
           position: 'after_question',
@@ -1024,8 +1090,10 @@ NOTIFY pgrst, 'reload schema';`;
           caption: '',
           align: 'center',
           widthPct: 100,
+          orderIndex: 0,
           storagePath: '',
           uploadedAt: new Date().toISOString(),
+          _uploadStatus: 'pending_retry',
           _pendingUpload: true
         };
       }
@@ -1433,16 +1501,29 @@ NOTIFY pgrst, 'reload schema';`;
       },
 
       STORAGE_BUCKET: 'exam-images',
+      SIGNED_URL_TTL_SECONDS: 3600,
+      usePrivateBucket: false,
       lastImageError: '',
       lastQuestionError: '',
       imageGallery: [],
+
+      async resolveImageUrl(img) {
+        if (!img) return '';
+        if (this.usePrivateBucket && img.storagePath && this.client && this.online) {
+          try {
+            const { data, error } = await this.client.storage.from(this.STORAGE_BUCKET).createSignedUrl(img.storagePath, this.SIGNED_URL_TTL_SECONDS);
+            if (!error && data?.signedUrl) return data.signedUrl;
+          } catch (e) {}
+        }
+        return img.url || '';
+      },
 
       async pullQuestionImages() {
         if (!this.client || !this.online) return this.imageGallery;
         try {
           const { data, error } = await this.client.from('question_images').select('*').order('uploaded_at', { ascending: false }).limit(80);
           if (!error && Array.isArray(data)) {
-            this.imageGallery = data.map(r => ({
+            this.imageGallery = data.map((r, idx) => ({
               imageId: r.image_id,
               examId: r.exam_id || 'bank',
               questionId: r.question_id,
@@ -1450,39 +1531,43 @@ NOTIFY pgrst, 'reload schema';`;
               url: r.image_url,
               fileName: r.file_name || '',
               fileType: r.file_type || 'image/png',
+              fileSize: Number(r.file_size) || 0,
               width: Number(r.width) || 0,
               height: Number(r.height) || 0,
               position: r.position || 'after_question',
-              alt: r.alt || 'Hình minh họa câu hỏi',
+              alt: r.alt_text || r.alt || 'Hình minh họa câu hỏi',
               caption: r.caption || '',
               align: r.align || 'center',
               widthPct: Number(r.width_pct) || 100,
-              uploadedAt: r.uploaded_at || ''
+              orderIndex: Number.isFinite(Number(r.order_index)) ? Number(r.order_index) : idx,
+              uploadedAt: r.uploaded_at || '',
+              _uploadStatus: 'uploaded',
+              _pendingUpload: false
             }));
           }
         } catch (e) {}
         return this.imageGallery;
       },
 
-      async uploadQuestionImage(imgMeta, examId = 'bank', questionId = 'temp') {
-        if (!imgMeta) return { ok: false, error: 'Thiếu dữ liệu hình ảnh.' };
+      async uploadQuestionImage(imgMeta, examId = 'bank', questionId = 'temp', orderIndex = 0) {
+        if (!imgMeta) return { ok: false, status: 'failed', error: 'Thiếu dữ liệu hình ảnh.' };
         // Already uploaded to durable HTTP URL (non-data URL)
         if (!imgMeta.blob && imgMeta.url && /^https?:\/\//i.test(imgMeta.url) && !imgMeta._pendingUpload) {
-          return { ok: true, image: { ...imgMeta, _pendingUpload: false } };
+          return { ok: true, status: 'uploaded', image: { ...imgMeta, orderIndex: Number(imgMeta.orderIndex ?? orderIndex) || 0, _uploadStatus: 'uploaded', _pendingUpload: false } };
         }
         if (!this.client || !this.online) {
           const msg = 'Chưa kết nối Supabase Cloud để tải ảnh lên Storage.';
           this.lastImageError = msg;
-          return { ok: false, error: msg, image: { ...imgMeta, _pendingUpload: true } };
+          return { ok: false, status: 'pending_retry', error: msg, image: { ...imgMeta, _uploadStatus: 'pending_retry', _pendingUpload: true } };
         }
         const blob = imgMeta.blob || (String(imgMeta.url || '').startsWith('data:image/') ? QuestionImages.dataUrlToBlob(imgMeta.url) : null);
         if (!blob) {
-          return { ok: false, error: 'Không tạo được dữ liệu nhị phân của hình ảnh.', image: imgMeta };
+          return { ok: false, status: 'failed', error: 'Không tạo được dữ liệu nhị phân của hình ảnh.', image: { ...imgMeta, _uploadStatus: 'failed' } };
         }
         if (blob.size > IMAGE_MAX_RAW_BYTES) {
           const msg = `Hình ảnh quá lớn (${(blob.size / 1024 / 1024).toFixed(1)} MB > 10 MB).`;
           this.lastImageError = msg;
-          return { ok: false, error: msg, image: imgMeta };
+          return { ok: false, status: 'failed', error: msg, image: { ...imgMeta, _uploadStatus: 'failed' } };
         }
         const safeExam = String(examId || 'bank').replace(/[^a-zA-Z0-9_-]/g, '_');
         const safeQ = String(questionId || 'temp').replace(/[^a-zA-Z0-9_-]/g, '_');
@@ -1497,14 +1582,18 @@ NOTIFY pgrst, 'reload schema';`;
           });
           if (upErr) {
             const msg = this.formatQuizError(upErr);
+            const isBucketError = /bucket|not found/i.test(msg);
+            const isPermissionError = /policy|row-level|permission|unauthorized|forbidden/i.test(msg);
             this.lastImageError = `Tải ảnh lên Supabase Storage (${this.STORAGE_BUCKET}) thất bại: ${msg}`;
-            return { ok: false, error: this.lastImageError, isBucketError: /bucket|not found|policy|row-level|permission/i.test(msg), image: { ...imgMeta, _pendingUpload: true } };
+            return { ok: false, status: 'failed', error: this.lastImageError, isBucketError, isPermissionError, image: { ...imgMeta, _uploadStatus: 'failed', _pendingUpload: true } };
           }
           const { data: pubData } = this.client.storage.from(this.STORAGE_BUCKET).getPublicUrl(storagePath);
           const publicUrl = pubData?.publicUrl || '';
           if (!publicUrl) {
+            // Rollback orphan file if we cannot obtain a URL
+            try { await this.client.storage.from(this.STORAGE_BUCKET).remove([storagePath]); } catch (re) {}
             this.lastImageError = 'Supabase Storage không trả về đường dẫn ảnh.';
-            return { ok: false, error: this.lastImageError, image: { ...imgMeta, _pendingUpload: true } };
+            return { ok: false, status: 'failed', error: this.lastImageError, image: { ...imgMeta, _uploadStatus: 'failed', _pendingUpload: true } };
           }
           const saved = {
             imageId,
@@ -1515,56 +1604,144 @@ NOTIFY pgrst, 'reload schema';`;
             caption: imgMeta.caption || '',
             align: imgMeta.align || 'center',
             widthPct: Math.max(25, Math.min(100, Number(imgMeta.widthPct) || 100)),
+            orderIndex: Number.isFinite(Number(orderIndex)) ? Number(orderIndex) : (Number(imgMeta.orderIndex) || 0),
             fileName: imgMeta.fileName || `${imageId}.${ext}`,
             fileType: blob.type || imgMeta.fileType || 'image/png',
+            fileSize: Number(blob.size || imgMeta.fileSize) || 0,
             width: Number(imgMeta.width) || 0,
             height: Number(imgMeta.height) || 0,
             uploadedAt: new Date().toISOString(),
+            _uploadStatus: 'uploaded',
             _pendingUpload: false
           };
-          // Best-effort metadata row in public.question_images
-          try {
-            await this.client.from('question_images').upsert({
-              image_id: saved.imageId,
-              exam_id: safeExam,
-              question_id: Number.isFinite(Number(questionId)) ? Number(questionId) : null,
-              storage_path: saved.storagePath,
-              image_url: saved.url,
-              file_name: saved.fileName,
-              file_type: saved.fileType,
-              width: saved.width,
-              height: saved.height,
-              position: saved.position,
-              alt: saved.alt,
-              caption: saved.caption,
-              align: saved.align,
-              width_pct: saved.widthPct,
-              uploaded_at: saved.uploadedAt
-            }, { onConflict: 'image_id' });
-          } catch (metaErr) {
-            console.warn('[Quiz Smart] question_images metadata upsert warning:', metaErr);
+          // Persist metadata row in public.question_images (dynamic missing-column retry + rollback on fatal error)
+          const metaPayload = {
+            image_id: saved.imageId,
+            exam_id: safeExam,
+            question_id: Number.isFinite(Number(questionId)) ? Number(questionId) : null,
+            storage_path: saved.storagePath,
+            image_url: saved.url,
+            file_name: saved.fileName,
+            file_type: saved.fileType,
+            file_size: saved.fileSize,
+            width: saved.width,
+            height: saved.height,
+            position: saved.position,
+            alt: saved.alt,
+            alt_text: saved.alt,
+            caption: saved.caption,
+            align: saved.align,
+            width_pct: saved.widthPct,
+            order_index: saved.orderIndex,
+            uploaded_at: saved.uploadedAt
+          };
+          let metaErr = null;
+          for (let attempt = 0; attempt < 5; attempt++) {
+            const resp = await this.client.from('question_images').upsert(metaPayload, { onConflict: 'image_id' });
+            metaErr = resp?.error || null;
+            if (!metaErr) break;
+            const missingCol = this.extractMissingColumn(metaErr);
+            if (missingCol && Object.prototype.hasOwnProperty.call(metaPayload, missingCol)) {
+              delete metaPayload[missingCol];
+              continue;
+            }
+            break;
           }
-          this.lastImageError = '';
-          return { ok: true, image: saved };
+          if (metaErr) {
+            const mText = this.formatQuizError(metaErr);
+            const tableMissing = /relation .*question_images.* does not exist|Could not find the table/i.test(mText);
+            if (!tableMissing) {
+              // Avoid orphan file in Storage when metadata insert fails
+              try { await this.client.storage.from(this.STORAGE_BUCKET).remove([storagePath]); } catch (re) {}
+              this.lastImageError = `Lưu metadata question_images thất bại (đã thu hồi file ảnh để tránh file rác): ${mText}`;
+              return { ok: false, status: 'failed', isMetadataError: true, error: this.lastImageError, image: { ...imgMeta, _uploadStatus: 'failed', _pendingUpload: true } };
+            }
+            this.lastImageError = 'Bảng question_images chưa tồn tại trên Supabase. Bấm "Copy SQL cấu hình ảnh & Storage" để tạo bảng.';
+          } else {
+            this.lastImageError = '';
+          }
+          return { ok: true, status: 'uploaded', image: saved, metadataWarning: metaErr ? this.lastImageError : '' };
         } catch (e) {
           const msg = e.message || String(e);
           this.lastImageError = msg;
-          return { ok: false, error: msg, image: { ...imgMeta, _pendingUpload: true } };
+          return { ok: false, status: 'failed', error: msg, image: { ...imgMeta, _uploadStatus: 'failed', _pendingUpload: true } };
         }
       },
 
-      async deleteQuestionImageRecord(img) {
-        if (!this.client || !this.online || !img) return;
+      async isStoragePathInUseElsewhere(storagePath, excludeQuestionId = null, excludeImageId = null) {
+        if (!storagePath) return false;
+        const localHit = Store.getQuestions().some(q => {
+          if (excludeQuestionId !== null && Number(q.id) === Number(excludeQuestionId)) return false;
+          return (Array.isArray(q.images) ? q.images : []).some(im => im?.storagePath === storagePath && (!excludeImageId || im.imageId !== excludeImageId));
+        });
+        if (localHit) return true;
+        if (this.client && this.online) {
+          try {
+            const { data, error } = await this.client.from('question_images').select('image_id, question_id').eq('storage_path', storagePath);
+            if (!error && Array.isArray(data)) {
+              const other = data.some(r => {
+                if (excludeImageId && r.image_id === excludeImageId) return false;
+                if (excludeQuestionId !== null && Number(r.question_id) === Number(excludeQuestionId)) return false;
+                return true;
+              });
+              if (other) return true;
+            }
+          } catch (e) {}
+        }
+        return false;
+      },
+
+      async deleteQuestionImageRecord(img, excludeQuestionId = null) {
+        if (!this.client || !this.online || !img) return { ok: false, skippedStorage: false };
         try {
+          let skippedStorage = false;
           if (img.storagePath) {
-            await this.client.storage.from(this.STORAGE_BUCKET).remove([img.storagePath]);
+            const inUse = await this.isStoragePathInUseElsewhere(img.storagePath, excludeQuestionId, img.imageId || null);
+            if (inUse) {
+              skippedStorage = true;
+            } else {
+              await this.client.storage.from(this.STORAGE_BUCKET).remove([img.storagePath]);
+            }
           }
           if (img.imageId) {
             await this.client.from('question_images').delete().eq('image_id', img.imageId);
           }
+          return { ok: true, skippedStorage };
         } catch (e) {
           console.warn('[Quiz Smart] deleteQuestionImageRecord warning:', e);
+          return { ok: false, error: e.message || String(e) };
         }
+      },
+
+      async retryPendingQuestionImages() {
+        if (!this.client || !this.online) {
+          showToast('Chưa kết nối Supabase Cloud để thử tải lại ảnh.');
+          return { ok: 0, fail: 0 };
+        }
+        const list = Store.getQuestions();
+        let ok = 0, fail = 0;
+        for (const q of list) {
+          if (!Array.isArray(q.images) || !q.images.some(im => im._pendingUpload || String(im.url || '').startsWith('data:image/'))) continue;
+          const updated = [];
+          let changed = false;
+          for (let i = 0; i < q.images.length; i++) {
+            const im = q.images[i];
+            if (im._pendingUpload || String(im.url || '').startsWith('data:image/')) {
+              const up = await this.uploadQuestionImage(im, 'bank', q.id, i);
+              if (up.ok) { ok++; changed = true; updated.push(up.image); }
+              else { fail++; updated.push({ ...im, _uploadStatus: 'failed', _pendingUpload: true }); }
+            } else {
+              updated.push(im);
+            }
+          }
+          if (changed) {
+            q.images = updated;
+            q.imageUrl = updated[0]?.url && /^https?:\/\//i.test(updated[0].url) ? updated[0].url : q.imageUrl;
+            await this.saveQuestion(q);
+          }
+        }
+        Store.saveQuestions(list);
+        return { ok, fail };
       },
 
       extractMissingColumn(error) {
@@ -1998,11 +2175,17 @@ NOTIFY pgrst, 'reload schema';`;
       async saveQuestion(q) {
         if (!this.client || !this.online) return { ok: false, error: 'Chưa kết nối Supabase Cloud' };
         try {
-          const cleanImages = (Array.isArray(q.images) ? q.images : []).map(im => {
-            const { blob, ...rest } = im || {};
-            return rest;
-          });
-          const primaryImgUrl = q.imageUrl || (cleanImages[0]?.url && /^https?:\/\//i.test(cleanImages[0].url) ? cleanImages[0].url : null);
+          // NEVER store Base64 data: URLs or temporary blob: URLs directly in PostgreSQL
+          const cleanImages = (Array.isArray(q.images) ? q.images : [])
+            .filter(im => im && im.url && QuestionImages.isDurableUrl(im.url))
+            .map((im, idx) => {
+              const { blob, _uploadStatus, ...rest } = im || {};
+              return { ...rest, orderIndex: Number.isFinite(Number(rest.orderIndex)) ? Number(rest.orderIndex) : idx, _pendingUpload: false };
+            });
+          const skippedPendingCount = (Array.isArray(q.images) ? q.images : []).length - cleanImages.length;
+          const primaryImgUrl = (q.imageUrl && QuestionImages.isDurableUrl(q.imageUrl))
+            ? q.imageUrl
+            : (cleanImages[0]?.url || null);
           const payload = {
             id: q.id, part: q.part || 1, type: q.type || 'MCQ', level: q.level || '',
             module_type: q.moduleType || 'LESSON', lesson_id: q.lessonId || null, topic_id: q.topicId || null,
@@ -2029,21 +2212,21 @@ NOTIFY pgrst, 'reload schema';`;
           }
           if (lastErr) {
             this.lastQuestionError = this.formatQuizError(lastErr);
-            return { ok: false, error: this.lastQuestionError, missingCols };
+            return { ok: false, error: this.lastQuestionError, missingCols, skippedPendingCount };
           }
           this.lastQuestionError = '';
-          return { ok: true, missingCols };
+          return { ok: true, missingCols, skippedPendingCount };
         } catch (e) {
           this.lastQuestionError = e.message || String(e);
-          return { ok: false, error: this.lastQuestionError, missingCols: [] };
+          return { ok: false, error: this.lastQuestionError, missingCols: [], skippedPendingCount: 0 };
         }
       },
 
-      async deleteQuestion(id) {
-        const existing = Store.getQuestions().find(x => x.id === id);
-        if (existing && Array.isArray(existing.images)) {
-          for (const im of existing.images) {
-            if (im?.storagePath) await this.deleteQuestionImageRecord(im);
+      async deleteQuestion(id, knownImages = null) {
+        const existing = Array.isArray(knownImages) ? knownImages : (Store.getQuestions().find(x => x.id === id)?.images || []);
+        if (Array.isArray(existing)) {
+          for (const im of existing) {
+            if (im?.storagePath || im?.imageId) await this.deleteQuestionImageRecord(im, id);
           }
         }
         if (!this.client || !this.online) return;
@@ -2783,10 +2966,25 @@ NOTIFY pgrst, 'reload schema';`;
             <button type="button" onclick="exportQuestionsJson()" class="px-3.5 py-2 rounded-xl bg-slate-100 text-slate-700 font-bold text-xs"><i class="fa-solid fa-code mr-1"></i>JSON</button>
           </div>
         </div>
-        ${(Cloud.lastImageError || Cloud.lastQuestionError) ? `<div class="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex flex-wrap items-center justify-between gap-2">
-          <div><strong><i class="fa-solid fa-triangle-exclamation mr-1"></i>Lưu ý Supabase Storage / câu hỏi:</strong> ${escapeHtml([Cloud.lastQuestionError, Cloud.lastImageError].filter(Boolean).join(' • '))}</div>
-          <button type="button" onclick="copyText(IMAGES_FIX_SQL,'Đã sao chép SQL cấu hình cột images, bảng question_images và bucket exam-images! Dán vào Supabase SQL Editor và bấm Run.')" class="px-3 py-1.5 rounded-lg bg-slate-900 text-white font-bold">Copy SQL cấu hình ảnh &amp; Storage</button>
-        </div>` : ''}
+        ${(() => {
+          const pendingQCount = all.filter(q => (Array.isArray(q.images) ? q.images : []).some(im => im._pendingUpload || String(im.url || '').startsWith('data:image/'))).length;
+          const loadErrCount = (State.imageLoadErrors || []).length;
+          if (!Cloud.lastImageError && !Cloud.lastQuestionError && !pendingQCount && !loadErrCount) return '';
+          return `<div class="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex flex-wrap items-center justify-between gap-2">
+            <div class="space-y-0.5">
+              <div><strong><i class="fa-solid fa-triangle-exclamation mr-1"></i>Lưu ý Supabase Storage / hình ảnh:</strong> ${escapeHtml([
+                Cloud.lastQuestionError,
+                Cloud.lastImageError,
+                pendingQCount ? `${pendingQCount} câu hỏi có ảnh đang chờ tải lên Storage (không lưu Base64 vào PostgreSQL)` : '',
+                loadErrCount ? `${loadErrCount} ảnh không tải được trong phiên hiện tại` : ''
+              ].filter(Boolean).join(' • '))}</div>
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+              ${pendingQCount ? `<button type="button" onclick="retryAllPendingImagesUI()" class="px-3 py-1.5 rounded-lg bg-brand-600 text-white font-bold"><i class="fa-solid fa-rotate-right mr-1"></i>Thử tải lại ảnh</button>` : ''}
+              <button type="button" onclick="copyText(IMAGES_FIX_SQL,'Đã sao chép SQL cấu hình cột images, bảng question_images và bucket exam-images! Dán vào Supabase SQL Editor và bấm Run.')" class="px-3 py-1.5 rounded-lg bg-slate-900 text-white font-bold">Copy SQL cấu hình ảnh &amp; Storage</button>
+            </div>
+          </div>`;
+        })()}
         <div class="bg-white rounded-2xl border border-slate-200 p-4 grid grid-cols-1 sm:grid-cols-4 gap-2.5 text-xs">
           <input value="${escapeHtml(f.text)}" oninput="State.qFilter.text=this.value;renderTQuestions(document.getElementById('teacherPanelContent'))" placeholder="Tìm nội dung câu hỏi..." class="px-3 py-2 rounded-xl border border-slate-200">
           <select onchange="State.qFilter.type=this.value;renderTQuestions(document.getElementById('teacherPanelContent'))" class="px-3 py-2 rounded-xl border border-slate-200 bg-white">
@@ -2877,13 +3075,26 @@ NOTIFY pgrst, 'reload schema';`;
             <input value="${escapeHtml(im.alt || '')}" oninput="_qmDraftImages[${idx}].alt=this.value;updateQuestionModalPreview();" placeholder="Mô tả thay thế (alt)" class="px-2.5 py-1 rounded-lg border border-slate-200">
           </div>
           <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-            <span class="text-slate-400 truncate max-w-[200px]">${escapeHtml(im.fileName || im.imageId || '')} ${im.width && im.height ? `(${im.width}×${im.height})` : ''} ${im._pendingUpload ? '<strong class="text-amber-700">• Sẽ tải lên khi Lưu</strong>' : '<strong class="text-emerald-700">• Đã lưu bền vững</strong>'}</span>
-            <div class="flex items-center gap-3 font-bold">
+            <span class="text-slate-400 truncate max-w-[230px]">${escapeHtml(im.fileName || im.imageId || '')} ${im.width && im.height ? `(${im.width}×${im.height})` : ''} ${QuestionImages.renderStatusBadge(im)}</span>
+            <div class="flex items-center gap-2.5 font-bold">
+              ${idx > 0 ? `<button type="button" onclick="moveQmDraftImage(${idx},-1)" class="px-1.5 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700" title="Đưa ảnh lên trước">↑</button>` : ''}
+              ${idx < _qmDraftImages.length - 1 ? `<button type="button" onclick="moveQmDraftImage(${idx},1)" class="px-1.5 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700" title="Đưa ảnh xuống sau">↓</button>` : ''}
               <label class="text-brand-600 hover:underline cursor-pointer">Thay ảnh<input type="file" accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp" class="hidden" onchange="replaceQmDraftImage(${idx},event)"></label>
               <button type="button" onclick="removeQmDraftImage(${idx})" class="text-rose-600 hover:underline">Xóa</button>
             </div>
           </div>
         </div>`).join('');
+    }
+
+    function moveQmDraftImage(idx, delta) {
+      const target = idx + delta;
+      if (target < 0 || target >= _qmDraftImages.length) return;
+      const tmp = _qmDraftImages[idx];
+      _qmDraftImages[idx] = _qmDraftImages[target];
+      _qmDraftImages[target] = tmp;
+      _qmDraftImages.forEach((im, i) => { im.orderIndex = i; });
+      renderQmImagesEditor();
+      updateQuestionModalPreview();
     }
 
     async function addQmDraftImageFiles(event) {
@@ -2923,8 +3134,9 @@ NOTIFY pgrst, 'reload schema';`;
     }
 
     function removeQmDraftImage(idx) {
+      if (!confirm('Xác nhận xóa hình ảnh này khỏi câu hỏi? (Hệ thống chỉ xóa file trên Supabase Storage nếu không câu hỏi nào khác đang dùng chung.)')) return;
       const [removed] = _qmDraftImages.splice(idx, 1);
-      if (removed?.storagePath) _qmRemovedImages.push(removed);
+      if (removed?.storagePath || removed?.imageId) _qmRemovedImages.push(removed);
       renderQmImagesEditor();
       updateQuestionModalPreview();
     }
@@ -3092,21 +3304,25 @@ NOTIFY pgrst, 'reload schema';`;
       // Upload any pending images to Supabase Storage (exam-images/bank/{qId}/...)
       const finalImages = [];
       let uploadFailed = 0;
-      for (const im of _qmDraftImages) {
+      for (let i = 0; i < _qmDraftImages.length; i++) {
+        const im = _qmDraftImages[i];
         if (im._pendingUpload || im.blob || String(im.url || '').startsWith('data:image/')) {
-          const up = await Cloud.uploadQuestionImage(im, 'bank', qId);
+          if (btn) btn.textContent = `Đang tải ảnh ${i + 1}/${_qmDraftImages.length} lên Storage...`;
+          im._uploadStatus = 'uploading';
+          const up = await Cloud.uploadQuestionImage(im, 'bank', qId, i);
           if (up.ok) {
             finalImages.push(up.image);
           } else {
             uploadFailed++;
-            finalImages.push({ ...im, blob: undefined, _pendingUpload: true });
+            finalImages.push({ ...im, blob: undefined, orderIndex: i, _uploadStatus: up.status || 'failed', _pendingUpload: true });
           }
         } else {
-          finalImages.push({ ...im, blob: undefined });
+          finalImages.push({ ...im, blob: undefined, orderIndex: i, _uploadStatus: 'uploaded' });
         }
       }
+      if (btn) btn.textContent = 'Đang lưu câu hỏi...';
       for (const rm of _qmRemovedImages) {
-        if (rm.storagePath) await Cloud.deleteQuestionImageRecord(rm);
+        if (rm.storagePath || rm.imageId) await Cloud.deleteQuestionImageRecord(rm, qId);
       }
 
       const newQ = {
@@ -3156,10 +3372,18 @@ NOTIFY pgrst, 'reload schema';`;
       const copy = { ...JSON.parse(JSON.stringify(orig)), id: Math.max(0, ...list.map(x => Number(x.id) || 0)) + 1 };
       list.push(copy); Store.saveQuestions(list); Cloud.saveQuestion(copy); renderTeacherPanel(); showToast('Đã nhân bản câu hỏi!');
     }
-    function deleteQuestionItem(id) {
-      if (!confirm(`Xóa câu hỏi #${id}?`)) return;
+    async function retryAllPendingImagesUI() {
+      showToast('Đang thử tải lại các hình ảnh chưa đồng bộ lên Supabase Storage…');
+      const r = await Cloud.retryPendingQuestionImages();
+      renderTeacherPanel();
+      if (r.fail > 0) showToast(`Đã tải lên ${r.ok} ảnh, còn ${r.fail} ảnh thất bại (${Cloud.lastImageError}).`, 7000);
+      else showToast(`Đã tải lên thành công ${r.ok} ảnh lên Supabase Storage!`);
+    }
+    async function deleteQuestionItem(id) {
+      if (!confirm(`Xóa câu hỏi #${id}? Hệ thống sẽ xóa cả file ảnh trên Supabase Storage nếu không câu hỏi nào khác đang dùng.`)) return;
+      const existingImages = Store.getQuestions().find(x => x.id === id)?.images || [];
       Store.saveQuestions(Store.getQuestions().filter(x => x.id !== id));
-      Cloud.deleteQuestion(id);
+      await Cloud.deleteQuestion(id, existingImages);
       renderTeacherPanel(); showToast('Đã xóa câu hỏi.');
     }
 
@@ -3928,6 +4152,7 @@ NOTIFY pgrst, 'reload schema';`;
       }
     };
 
+    State.imageLoadErrors = [];
     State.parserItems = [];
     State.parserUnassignedImages = [];
     State.parserExtractWarnings = [];
@@ -4105,6 +4330,7 @@ NOTIFY pgrst, 'reload schema';`;
     }
 
     function removeParserRowImage(idx, imgIdx) {
+      if (!confirm('Xác nhận bỏ hình ảnh này khỏi câu hỏi?')) return;
       const item = State.parserItems[idx];
       if (!item?.images) return;
       item.images.splice(imgIdx, 1);
@@ -4316,13 +4542,15 @@ NOTIFY pgrst, 'reload schema';`;
       for (const it of valid) {
         maxId++;
         const finalImages = [];
-        for (const im of (it.images || [])) {
+        const rawImgs = it.images || [];
+        for (let ii = 0; ii < rawImgs.length; ii++) {
+          const im = rawImgs[ii];
           if (im._pendingUpload || im.blob || String(im.url || '').startsWith('data:image/')) {
-            const up = await Cloud.uploadQuestionImage(im, examBucketId, maxId);
+            const up = await Cloud.uploadQuestionImage(im, examBucketId, maxId, ii);
             if (up.ok) { imgOk++; finalImages.push(up.image); }
-            else { imgFail++; finalImages.push({ ...im, blob: undefined, _pendingUpload: true }); }
+            else { imgFail++; finalImages.push({ ...im, blob: undefined, orderIndex: ii, _uploadStatus: up.status || 'failed', _pendingUpload: true }); }
           } else {
-            finalImages.push({ ...im, blob: undefined });
+            finalImages.push({ ...im, blob: undefined, orderIndex: ii, _uploadStatus: 'uploaded' });
           }
         }
         const primaryUrl = finalImages[0]?.url && /^https?:\/\//i.test(finalImages[0].url) ? finalImages[0].url : '';

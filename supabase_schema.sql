@@ -223,6 +223,8 @@ ALTER TABLE public.quiz_questions ADD COLUMN IF NOT EXISTS images JSONB DEFAULT 
 ALTER TABLE public.quiz_questions ADD COLUMN IF NOT EXISTS source TEXT;
 
 -- 7B. BẢNG LƯU METADATA HÌNH ẢNH ĐỀ THI (LIÊN KẾT SUPABASE STORAGE exam-images)
+-- Khóa ngoại liên kết trực tiếp với bảng public.quiz_questions(id) hiện có (không tạo bảng questions trùng lặp).
+-- Không lưu dữ liệu Base64 trong PostgreSQL — chỉ lưu storage_path và metadata.
 CREATE TABLE IF NOT EXISTS public.question_images (
     image_id TEXT PRIMARY KEY,
     exam_id TEXT DEFAULT 'bank',
@@ -231,18 +233,43 @@ CREATE TABLE IF NOT EXISTS public.question_images (
     image_url TEXT NOT NULL,
     file_name TEXT,
     file_type TEXT,
+    file_size BIGINT DEFAULT 0,
     width INTEGER,
     height INTEGER,
     position TEXT DEFAULT 'after_question',
     alt TEXT,
+    alt_text TEXT,
     caption TEXT,
     align TEXT DEFAULT 'center',
     width_pct INTEGER DEFAULT 100,
+    order_index INTEGER DEFAULT 0,
     uploaded_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+-- Migration an toàn cho bảng question_images đã tồn tại
+ALTER TABLE public.question_images ADD COLUMN IF NOT EXISTS file_size BIGINT DEFAULT 0;
+ALTER TABLE public.question_images ADD COLUMN IF NOT EXISTS alt_text TEXT;
+ALTER TABLE public.question_images ADD COLUMN IF NOT EXISTS order_index INTEGER DEFAULT 0;
+ALTER TABLE public.question_images ADD COLUMN IF NOT EXISTS storage_path TEXT;
+
+-- Khóa ngoại an toàn tới public.quiz_questions(id) (chỉ thêm nếu chưa có và dữ liệu cũ hợp lệ)
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'fk_question_images_question_id'
+    ) THEN
+        ALTER TABLE public.question_images
+            ADD CONSTRAINT fk_question_images_question_id
+            FOREIGN KEY (question_id) REFERENCES public.quiz_questions(id)
+            ON DELETE CASCADE;
+    END IF;
+EXCEPTION WHEN OTHERS THEN
+    NULL;
+END $$;
+
 CREATE INDEX IF NOT EXISTS idx_question_images_qid ON public.question_images (question_id);
 CREATE INDEX IF NOT EXISTS idx_question_images_exam ON public.question_images (exam_id);
+CREATE INDEX IF NOT EXISTS idx_question_images_storage_path ON public.question_images (storage_path);
 
 -- 8. BẢNG LOG CHI TIẾT CÂU TRẢ LỜI (PHỤC VỤ PHÂN TÍCH TỶ LỆ SAI TỪNG CÂU)
 CREATE TABLE IF NOT EXISTS public.student_answers (
@@ -374,8 +401,9 @@ CREATE POLICY "Cho phep doc anh cau hoi" ON public.question_images FOR SELECT US
 DROP POLICY IF EXISTS "Cho phep quan ly anh cau hoi" ON public.question_images;
 CREATE POLICY "Cho phep quan ly anh cau hoi" ON public.question_images FOR ALL USING (true) WITH CHECK (true);
 
--- 12B. SUPABASE STORAGE BUCKET CHO HINH ANH DE THI (exam-images)
--- Khuyen nghi production: gioi han INSERT/UPDATE/DELETE theo auth.uid() khi bat Supabase Auth cho giao vien.
+-- 12B. SUPABASE STORAGE BUCKET CHO HÌNH ẢNH ĐỀ THI (exam-images)
+-- Mặc định giữ public = true để tương thích chế độ Khách (Guest) không đăng nhập hiện tại của web.
+-- Khi triển khai production có Supabase Auth cho giáo viên, có thể bật private bucket + Signed URL theo mẫu bên dưới.
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 VALUES (
     'exam-images',
@@ -394,6 +422,15 @@ DROP POLICY IF EXISTS "Cho phep cap nhat anh de thi" ON storage.objects;
 CREATE POLICY "Cho phep cap nhat anh de thi" ON storage.objects FOR UPDATE USING (bucket_id = 'exam-images') WITH CHECK (bucket_id = 'exam-images');
 DROP POLICY IF EXISTS "Cho phep xoa anh de thi" ON storage.objects;
 CREATE POLICY "Cho phep xoa anh de thi" ON storage.objects FOR DELETE USING (bucket_id = 'exam-images');
+
+-- MẪU SIẾT CHẶT BẢO MẬT KHI BẬT SUPABASE AUTH (chạy sau khi tích hợp đăng nhập Supabase Auth cho giáo viên):
+-- UPDATE storage.buckets SET public = false WHERE id = 'exam-images';
+-- DROP POLICY IF EXISTS "Cho phep tai anh de thi" ON storage.objects;
+-- CREATE POLICY "Giao vien tai anh de thi" ON storage.objects FOR INSERT TO authenticated WITH CHECK (bucket_id = 'exam-images' AND (auth.jwt() -> 'app_metadata' ->> 'role') = 'teacher');
+-- DROP POLICY IF EXISTS "Cho phep xoa anh de thi" ON storage.objects;
+-- CREATE POLICY "Giao vien xoa anh de thi" ON storage.objects FOR DELETE TO authenticated USING (bucket_id = 'exam-images' AND (auth.jwt() -> 'app_metadata' ->> 'role') = 'teacher');
+-- DROP POLICY IF EXISTS "Cho phep quan ly anh cau hoi" ON public.question_images;
+-- CREATE POLICY "Giao vien quan ly anh cau hoi" ON public.question_images FOR ALL TO authenticated USING ((auth.jwt() -> 'app_metadata' ->> 'role') = 'teacher') WITH CHECK ((auth.jwt() -> 'app_metadata' ->> 'role') = 'teacher');
 
 DROP POLICY IF EXISTS "Cho phep doc cai dat" ON public.quiz_settings;
 CREATE POLICY "Cho phep doc cai dat" ON public.quiz_settings FOR SELECT USING (true);

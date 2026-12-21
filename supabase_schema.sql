@@ -78,9 +78,13 @@ CREATE TABLE IF NOT EXISTS public.quizzes (
     is_published BOOLEAN DEFAULT TRUE,
     shuffle_questions BOOLEAN DEFAULT FALSE,
     shuffle_options BOOLEAN DEFAULT FALSE,
+    question_ids JSONB DEFAULT '[]'::jsonb,
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+-- Migration an toàn cho bảng quizzes đã tồn tại từ bản cũ
+ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS question_ids JSONB DEFAULT '[]'::jsonb;
 
 -- 5. BẢNG LƯU TRỮ KẾT QUẢ LÀM BÀI CỦA HỌC SINH (STUDENT ATTEMPTS)
 CREATE TABLE IF NOT EXISTS public.student_attempts (
@@ -278,7 +282,7 @@ CREATE POLICY "Cho phep quan ly bai hoc" ON public.lessons FOR ALL USING (true);
 DROP POLICY IF EXISTS "Cho phep doc bo de" ON public.quizzes;
 CREATE POLICY "Cho phep doc bo de" ON public.quizzes FOR SELECT USING (true);
 DROP POLICY IF EXISTS "Cho phep quan ly bo de" ON public.quizzes;
-CREATE POLICY "Cho phep quan ly bo de" ON public.quizzes FOR ALL USING (true);
+CREATE POLICY "Cho phep quan ly bo de" ON public.quizzes FOR ALL USING (true) WITH CHECK (true);
 
 DROP POLICY IF EXISTS "Cho phep doc ket qua lam bai" ON public.student_attempts;
 CREATE POLICY "Cho phep doc ket qua lam bai" ON public.student_attempts FOR SELECT USING (true);
@@ -324,6 +328,13 @@ END $$;
 DO $$
 BEGIN
     ALTER PUBLICATION supabase_realtime ADD TABLE public.quiz_rooms;
+EXCEPTION WHEN OTHERS THEN
+    NULL;
+END $$;
+
+DO $$
+BEGIN
+    ALTER PUBLICATION supabase_realtime ADD TABLE public.quizzes;
 EXCEPTION WHEN OTHERS THEN
     NULL;
 END $$;

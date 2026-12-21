@@ -562,8 +562,9 @@ CREATE TABLE IF NOT EXISTS public.lessons (
   id TEXT PRIMARY KEY, topic_id TEXT, title TEXT NOT NULL, grade TEXT DEFAULT 'Khối 12', description TEXT, sort_order INTEGER DEFAULT 1, is_active BOOLEAN DEFAULT TRUE, created_at TIMESTAMPTZ DEFAULT NOW()
 );
 CREATE TABLE IF NOT EXISTS public.quizzes (
-  id TEXT PRIMARY KEY, title TEXT NOT NULL, subject TEXT DEFAULT 'Tin học 12', module_type TEXT DEFAULT 'LESSON', lesson_id TEXT, topic_id TEXT, description TEXT, pin_code TEXT, duration_minutes INTEGER DEFAULT 20, max_score NUMERIC(6,2) DEFAULT 6.50, total_points INTEGER DEFAULT 26, is_published BOOLEAN DEFAULT TRUE, created_at TIMESTAMPTZ DEFAULT NOW(), updated_at TIMESTAMPTZ DEFAULT NOW()
+  id TEXT PRIMARY KEY, title TEXT NOT NULL, subject TEXT DEFAULT 'Tin học 12', module_type TEXT DEFAULT 'LESSON', lesson_id TEXT, topic_id TEXT, description TEXT, pin_code TEXT, duration_minutes INTEGER DEFAULT 20, max_score NUMERIC(6,2) DEFAULT 6.50, total_points INTEGER DEFAULT 26, is_published BOOLEAN DEFAULT TRUE, question_ids JSONB DEFAULT '[]'::jsonb, created_at TIMESTAMPTZ DEFAULT NOW(), updated_at TIMESTAMPTZ DEFAULT NOW()
 );
+ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS question_ids JSONB DEFAULT '[]'::jsonb;
 CREATE TABLE IF NOT EXISTS public.quiz_rooms (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, class_name TEXT NOT NULL, quiz_id TEXT NOT NULL, quiz_title TEXT NOT NULL, module_type TEXT DEFAULT 'LESSON', room_code TEXT NOT NULL UNIQUE, duration_minutes INTEGER DEFAULT 20, practice_mode TEXT DEFAULT 'INSTANT', max_attempts INTEGER DEFAULT 0, start_time TIMESTAMPTZ, end_time TIMESTAMPTZ, status TEXT DEFAULT 'OPEN', allow_edit_class BOOLEAN DEFAULT TRUE, notes TEXT, is_active BOOLEAN DEFAULT TRUE, created_at TIMESTAMPTZ DEFAULT NOW(), updated_at TIMESTAMPTZ DEFAULT NOW()
 );
@@ -976,12 +977,18 @@ GRANT ALL ON TABLE public.study_categories, public.study_topics, public.lessons,
               await this.pullRooms();
               if (!document.getElementById('view-teacher').classList.contains('hidden') && State.teacherSection === 'rooms') renderTeacherPanel();
             })
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'quizzes' }, async () => {
+              await this.pullQuizzes();
+              renderHomeModules();
+              renderHomeQuizzes();
+              if (!document.getElementById('view-teacher').classList.contains('hidden')) renderTeacherPanel();
+            })
             .subscribe();
         } catch (e) {}
       },
 
       async pullAll() {
-        await Promise.all([this.pullRooms(), this.pullAttempts(), this.pullQuestions()]);
+        await Promise.all([this.pullRooms(), this.pullAttempts(), this.pullQuestions(), this.pullQuizzes()]);
       },
 
       async pullRooms() {
@@ -1061,6 +1068,93 @@ GRANT ALL ON TABLE public.study_categories, public.study_topics, public.lessons,
           }
         } catch (e) {}
         return Store.getQuestions();
+      },
+
+      async pullQuizzes() {
+        if (!this.client || !this.online) return Store.getQuizzes();
+        try {
+          const { data, error } = await this.client.from('quizzes').select('*').order('created_at', { ascending: false });
+          if (!error && Array.isArray(data) && data.length > 0) {
+            const localList = Store.getQuizzes();
+            const localMap = new Map(localList.map(x => [x.id, x]));
+            const mapped = data.map(q => {
+              const prev = localMap.get(q.id);
+              const qIds = Array.isArray(q.question_ids)
+                ? q.question_ids.map(Number)
+                : (prev?.questionIds || []);
+              return {
+                id: q.id,
+                title: q.title,
+                subject: q.subject || 'Tin học 12',
+                moduleType: q.module_type || 'LESSON',
+                lessonId: q.lesson_id || '',
+                topicId: q.topic_id || '',
+                durationMinutes: Number(q.duration_minutes) || 20,
+                pinCode: q.pin_code || '',
+                description: q.description || '',
+                questionIds: qIds,
+                isPublished: q.is_published !== false,
+                _pending: false
+              };
+            });
+            const remoteIds = new Set(mapped.map(x => x.id));
+            const pending = localList.filter(x => x._pending && !remoteIds.has(x.id));
+            const merged = [...pending, ...mapped];
+            Store.saveQuizzes(merged);
+            return merged;
+          }
+        } catch (e) {}
+        return Store.getQuizzes();
+      },
+
+      async saveQuiz(quiz) {
+        const list = Store.getQuizzes();
+        const idx = list.findIndex(q => q.id === quiz.id);
+        const rec = { ...quiz, _pending: true };
+        if (idx >= 0) list[idx] = rec; else list.unshift(rec);
+        Store.saveQuizzes(list);
+
+        if (!this.client || !this.online) return { ok: false, error: 'Chưa kết nối Supabase Cloud' };
+        try {
+          const qIds = Array.isArray(quiz.questionIds) ? quiz.questionIds.map(Number) : [];
+          const basePayload = {
+            id: quiz.id,
+            title: quiz.title,
+            subject: quiz.subject || 'Tin học 12',
+            module_type: quiz.moduleType || 'LESSON',
+            lesson_id: quiz.lessonId || null,
+            topic_id: quiz.topicId || null,
+            description: quiz.description || '',
+            pin_code: quiz.pinCode || null,
+            duration_minutes: Number(quiz.durationMinutes) || 20,
+            is_published: quiz.isPublished !== false,
+            updated_at: new Date().toISOString()
+          };
+          let missingQuestionIdsCol = false;
+          let { error } = await this.client.from('quizzes').upsert({ ...basePayload, question_ids: qIds });
+          if (error && /schema cache|42703|PGRST204/i.test(error.message || '')) {
+            missingQuestionIdsCol = true;
+            ({ error } = await this.client.from('quizzes').upsert(basePayload));
+          }
+          if (error) return { ok: false, error: error.message };
+          rec._pending = false;
+          Store.saveQuizzes(list);
+          return { ok: true, missingQuestionIdsCol };
+        } catch (e) {
+          return { ok: false, error: e.message };
+        }
+      },
+
+      async deleteQuiz(quizId) {
+        Store.saveQuizzes(Store.getQuizzes().filter(q => q.id !== quizId));
+        if (!this.client || !this.online) return { ok: false, error: 'Chưa kết nối Supabase Cloud' };
+        try {
+          const { error } = await this.client.from('quizzes').delete().eq('id', quizId);
+          if (error) return { ok: false, error: error.message };
+          return { ok: true };
+        } catch (e) {
+          return { ok: false, error: e.message };
+        }
       },
 
       async saveRoom(room) {
@@ -1180,10 +1274,15 @@ GRANT ALL ON TABLE public.study_categories, public.study_topics, public.lessons,
         for (const r of Store.getRooms()) {
           await this.saveRoom(r);
         }
+        let syncedQuizzes = 0;
+        for (const qz of Store.getQuizzes()) {
+          const rq = await this.saveQuiz(qz);
+          if (rq.ok) syncedQuizzes++;
+        }
         for (const q of Store.getQuestions()) {
           await this.saveQuestion(q);
         }
-        return { ok: true, message: `Đã đồng bộ thành công (${syncedAttempts} lượt làm bài mới, ${Store.getRooms().length} phòng, ${Store.getQuestions().length} câu hỏi).` };
+        return { ok: true, message: `Đã đồng bộ thành công (${syncedAttempts} lượt làm bài mới, ${Store.getRooms().length} phòng, ${syncedQuizzes} bộ đề, ${Store.getQuestions().length} câu hỏi).` };
       }
     };
 
@@ -2867,29 +2966,39 @@ GRANT ALL ON TABLE public.study_categories, public.study_topics, public.lessons,
       openModal('modal-generic');
     }
 
-    function saveQuizModal(moduleCode, editId) {
+    async function saveQuizModal(moduleCode, editId) {
       const title = document.getElementById('qzmTitle').value.trim();
       if (!title) return showToast('Vui lòng nhập tên bộ đề!');
       const qIds = Array.from(document.querySelectorAll('.qzm-chk:checked')).map(c => Number(c.value));
-      const list = Store.getQuizzes();
+      const prev = editId ? Store.getQuizzes().find(x => x.id === editId) : null;
       const rec = {
+        ...(prev || {}),
         id: editId || ('qz-' + Date.now()), title, moduleType: moduleCode,
         durationMinutes: Number(document.getElementById('qzmDur').value) || 20,
         pinCode: document.getElementById('qzmPin').value.trim(),
         description: document.getElementById('qzmDesc').value.trim(),
-        questionIds: qIds, isPublished: true
+        questionIds: qIds, isPublished: prev ? prev.isPublished !== false : true
       };
-      const idx = list.findIndex(x => x.id === rec.id);
-      if (idx >= 0) list[idx] = rec; else list.unshift(rec);
-      Store.saveQuizzes(list);
+      const res = await Cloud.saveQuiz(rec);
       closeModal('modal-generic');
+      renderHomeModules();
+      renderHomeQuizzes();
       renderTeacherPanel();
-      showToast('Đã lưu bộ đề!');
+      if (res.ok && res.missingQuestionIdsCol) {
+        showToast('Đã lưu bộ đề lên Supabase (cần chạy SQL cập nhật cột question_ids để đồng bộ danh sách câu hỏi giữa các máy).');
+      } else if (res.ok) {
+        showToast('Đã lưu bộ đề lên Supabase Cloud!');
+      } else {
+        showToast(`Đã lưu tạm trên trình duyệt (chưa lên Cloud: ${res.error}).`);
+      }
     }
-    function deleteQuizItem(id) {
+    async function deleteQuizItem(id) {
       if (!confirm('Xóa bộ đề này?')) return;
-      Store.saveQuizzes(Store.getQuizzes().filter(x => x.id !== id));
-      renderTeacherPanel(); showToast('Đã xóa bộ đề.');
+      const res = await Cloud.deleteQuiz(id);
+      renderHomeModules();
+      renderHomeQuizzes();
+      renderTeacherPanel();
+      showToast(res.ok ? 'Đã xóa bộ đề trên Supabase Cloud.' : 'Đã xóa bộ đề cục bộ.');
     }
 
     // ---------- 7. CLASSES ----------
@@ -3162,6 +3271,8 @@ GRANT ALL ON TABLE public.study_categories, public.study_topics, public.lessons,
       renderHomeModules();
       renderHomeQuizzes();
       await Cloud.init();
+      renderHomeModules();
+      renderHomeQuizzes();
       const params = parseUrlParams();
       if (params.room) {
         const rooms = await Cloud.pullRooms();

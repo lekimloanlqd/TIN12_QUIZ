@@ -84,7 +84,17 @@ CREATE TABLE IF NOT EXISTS public.quizzes (
 );
 
 -- Migration an toàn cho bảng quizzes đã tồn tại từ bản cũ
+ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS subject TEXT DEFAULT 'Tin học 12';
+ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS module_type TEXT DEFAULT 'LESSON';
+ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS lesson_id TEXT;
+ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS topic_id TEXT;
+ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS description TEXT;
+ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS pin_code TEXT;
+ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS duration_minutes INTEGER DEFAULT 20;
+ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS is_published BOOLEAN DEFAULT TRUE;
 ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS question_ids JSONB DEFAULT '[]'::jsonb;
+ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT NOW();
+ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
 
 -- 5. BẢNG LƯU TRỮ KẾT QUẢ LÀM BÀI CỦA HỌC SINH (STUDENT ATTEMPTS)
 CREATE TABLE IF NOT EXISTS public.student_attempts (
@@ -338,3 +348,6 @@ BEGIN
 EXCEPTION WHEN OTHERS THEN
     NULL;
 END $$;
+
+-- Làm mới schema cache của PostgREST để API nhận ngay các cột mới
+NOTIFY pgrst, 'reload schema';

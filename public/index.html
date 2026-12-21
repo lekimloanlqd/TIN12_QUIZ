@@ -564,7 +564,17 @@ CREATE TABLE IF NOT EXISTS public.lessons (
 CREATE TABLE IF NOT EXISTS public.quizzes (
   id TEXT PRIMARY KEY, title TEXT NOT NULL, subject TEXT DEFAULT 'Tin học 12', module_type TEXT DEFAULT 'LESSON', lesson_id TEXT, topic_id TEXT, description TEXT, pin_code TEXT, duration_minutes INTEGER DEFAULT 20, max_score NUMERIC(6,2) DEFAULT 6.50, total_points INTEGER DEFAULT 26, is_published BOOLEAN DEFAULT TRUE, question_ids JSONB DEFAULT '[]'::jsonb, created_at TIMESTAMPTZ DEFAULT NOW(), updated_at TIMESTAMPTZ DEFAULT NOW()
 );
+ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS subject TEXT DEFAULT 'Tin học 12';
+ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS module_type TEXT DEFAULT 'LESSON';
+ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS lesson_id TEXT;
+ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS topic_id TEXT;
+ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS description TEXT;
+ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS pin_code TEXT;
+ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS duration_minutes INTEGER DEFAULT 20;
+ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS is_published BOOLEAN DEFAULT TRUE;
 ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS question_ids JSONB DEFAULT '[]'::jsonb;
+ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT NOW();
+ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
 CREATE TABLE IF NOT EXISTS public.quiz_rooms (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, class_name TEXT NOT NULL, quiz_id TEXT NOT NULL, quiz_title TEXT NOT NULL, module_type TEXT DEFAULT 'LESSON', room_code TEXT NOT NULL UNIQUE, duration_minutes INTEGER DEFAULT 20, practice_mode TEXT DEFAULT 'INSTANT', max_attempts INTEGER DEFAULT 0, start_time TIMESTAMPTZ, end_time TIMESTAMPTZ, status TEXT DEFAULT 'OPEN', allow_edit_class BOOLEAN DEFAULT TRUE, notes TEXT, is_active BOOLEAN DEFAULT TRUE, created_at TIMESTAMPTZ DEFAULT NOW(), updated_at TIMESTAMPTZ DEFAULT NOW()
 );
@@ -578,7 +588,47 @@ CREATE TABLE IF NOT EXISTS public.student_answers (
   id TEXT PRIMARY KEY, attempt_id TEXT NOT NULL, question_id BIGINT NOT NULL, question_type TEXT NOT NULL, answer_data JSONB, score_earned NUMERIC(4,2) DEFAULT 0, max_score NUMERIC(4,2) DEFAULT 0, is_correct BOOLEAN DEFAULT FALSE, created_at TIMESTAMPTZ DEFAULT NOW()
 );
 GRANT USAGE ON SCHEMA public TO anon, authenticated;
-GRANT ALL ON TABLE public.study_categories, public.study_topics, public.lessons, public.quizzes, public.quiz_rooms, public.quiz_questions, public.student_attempts, public.student_answers TO anon, authenticated;`;
+GRANT ALL ON TABLE public.study_categories, public.study_topics, public.lessons, public.quizzes, public.quiz_rooms, public.quiz_questions, public.student_attempts, public.student_answers TO anon, authenticated;
+NOTIFY pgrst, 'reload schema';`;
+
+    const QUIZZES_FIX_SQL = `CREATE TABLE IF NOT EXISTS public.quizzes (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  subject TEXT DEFAULT 'Tin học 12',
+  module_type TEXT DEFAULT 'LESSON',
+  lesson_id TEXT,
+  topic_id TEXT,
+  description TEXT,
+  pin_code TEXT,
+  duration_minutes INTEGER DEFAULT 20,
+  max_score NUMERIC(6,2) DEFAULT 6.50,
+  total_points INTEGER DEFAULT 26,
+  is_published BOOLEAN DEFAULT TRUE,
+  shuffle_questions BOOLEAN DEFAULT FALSE,
+  shuffle_options BOOLEAN DEFAULT FALSE,
+  question_ids JSONB DEFAULT '[]'::jsonb,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS subject TEXT DEFAULT 'Tin học 12';
+ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS module_type TEXT DEFAULT 'LESSON';
+ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS lesson_id TEXT;
+ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS topic_id TEXT;
+ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS description TEXT;
+ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS pin_code TEXT;
+ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS duration_minutes INTEGER DEFAULT 20;
+ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS is_published BOOLEAN DEFAULT TRUE;
+ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS question_ids JSONB DEFAULT '[]'::jsonb;
+ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT NOW();
+ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
+GRANT USAGE ON SCHEMA public TO anon, authenticated;
+GRANT ALL ON TABLE public.quizzes TO anon, authenticated;
+ALTER TABLE public.quizzes ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Cho phep doc bo de" ON public.quizzes;
+CREATE POLICY "Cho phep doc bo de" ON public.quizzes FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Cho phep quan ly bo de" ON public.quizzes;
+CREATE POLICY "Cho phep quan ly bo de" ON public.quizzes FOR ALL USING (true) WITH CHECK (true);
+NOTIFY pgrst, 'reload schema';`;
 
     // ================= SECURITY & RICH TEXT HELPERS =================
     function escapeHtml(val) {
@@ -878,6 +928,8 @@ GRANT ALL ON TABLE public.study_categories, public.study_topics, public.lessons,
       url: '',
       anonKey: '',
       channel: null,
+      lastQuizError: '',
+      missingQuizCols: [],
 
       cleanUrl(raw) {
         const u = String(raw || '').trim();
@@ -1070,11 +1122,40 @@ GRANT ALL ON TABLE public.study_categories, public.study_topics, public.lessons,
         return Store.getQuestions();
       },
 
+      extractMissingColumn(error) {
+        const text = `${error?.message || ''} ${error?.details || ''}`;
+        const m1 = text.match(/Could not find the '([a-zA-Z0-9_]+)' column/i);
+        if (m1) return m1[1];
+        const m2 = text.match(/column\s+"?([a-zA-Z0-9_]+)"?\s+(?:of relation\s+"?[^"]+"?\s+)?does not exist/i);
+        if (m2) return m2[1];
+        return null;
+      },
+
+      extractNotNullColumn(error) {
+        const text = `${error?.message || ''} ${error?.details || ''}`;
+        const m = text.match(/null value in column "([a-zA-Z0-9_]+)"/i);
+        return m ? m[1] : null;
+      },
+
+      formatQuizError(error) {
+        if (!error) return '';
+        const code = error.code ? `[${error.code}] ` : '';
+        return `${code}${error.message || String(error)}`;
+      },
+
       async pullQuizzes() {
         if (!this.client || !this.online) return Store.getQuizzes();
         try {
-          const { data, error } = await this.client.from('quizzes').select('*').order('created_at', { ascending: false });
-          if (!error && Array.isArray(data) && data.length > 0) {
+          let { data, error } = await this.client.from('quizzes').select('*').order('created_at', { ascending: false });
+          if (error && (error.code === '42703' || error.code === 'PGRST204' || /created_at|schema cache/i.test(error.message || ''))) {
+            ({ data, error } = await this.client.from('quizzes').select('*'));
+          }
+          if (error) {
+            this.lastQuizError = `Không đọc được bảng quizzes: ${this.formatQuizError(error)}`;
+            console.warn('[Quiz Smart] pullQuizzes error:', error);
+            return Store.getQuizzes();
+          }
+          if (Array.isArray(data) && data.length > 0) {
             const localList = Store.getQuizzes();
             const localMap = new Map(localList.map(x => [x.id, x]));
             const mapped = data.map(q => {
@@ -1101,23 +1182,31 @@ GRANT ALL ON TABLE public.study_categories, public.study_topics, public.lessons,
             const pending = localList.filter(x => x._pending && !remoteIds.has(x.id));
             const merged = [...pending, ...mapped];
             Store.saveQuizzes(merged);
+            if (pending.length === 0) this.lastQuizError = '';
             return merged;
           }
-        } catch (e) {}
+        } catch (e) {
+          this.lastQuizError = `Lỗi đọc bảng quizzes: ${e.message}`;
+          console.warn('[Quiz Smart] pullQuizzes exception:', e);
+        }
         return Store.getQuizzes();
       },
 
       async saveQuiz(quiz) {
-        const list = Store.getQuizzes();
+        const list = [...Store.getQuizzes()];
         const idx = list.findIndex(q => q.id === quiz.id);
         const rec = { ...quiz, _pending: true };
         if (idx >= 0) list[idx] = rec; else list.unshift(rec);
         Store.saveQuizzes(list);
 
-        if (!this.client || !this.online) return { ok: false, error: 'Chưa kết nối Supabase Cloud' };
+        if (!this.client || !this.online) {
+          const msg = 'Chưa kết nối Supabase Cloud';
+          this.lastQuizError = msg;
+          return { ok: false, error: msg, missingCols: [], missingQuestionIdsCol: false };
+        }
         try {
           const qIds = Array.isArray(quiz.questionIds) ? quiz.questionIds.map(Number) : [];
-          const basePayload = {
+          const payload = {
             id: quiz.id,
             title: quiz.title,
             subject: quiz.subject || 'Tin học 12',
@@ -1125,24 +1214,97 @@ GRANT ALL ON TABLE public.study_categories, public.study_topics, public.lessons,
             lesson_id: quiz.lessonId || null,
             topic_id: quiz.topicId || null,
             description: quiz.description || '',
-            pin_code: quiz.pinCode || null,
+            pin_code: quiz.pinCode ? String(quiz.pinCode).trim() : null,
             duration_minutes: Number(quiz.durationMinutes) || 20,
             is_published: quiz.isPublished !== false,
+            question_ids: qIds,
             updated_at: new Date().toISOString()
           };
-          let missingQuestionIdsCol = false;
-          let { error } = await this.client.from('quizzes').upsert({ ...basePayload, question_ids: qIds });
-          if (error && /schema cache|42703|PGRST204/i.test(error.message || '')) {
-            missingQuestionIdsCol = true;
-            ({ error } = await this.client.from('quizzes').upsert(basePayload));
+          const missingCols = [];
+          let lastErr = null;
+          let savedRow = null;
+
+          for (let attempt = 0; attempt < 12; attempt++) {
+            const { data, error } = await this.client.from('quizzes').upsert(payload, { onConflict: 'id' }).select();
+            if (!error) {
+              savedRow = Array.isArray(data) && data.length > 0 ? data[0] : null;
+              lastErr = null;
+              break;
+            }
+            lastErr = error;
+            const isMissingCol = error.code === '42703' || error.code === 'PGRST204' || /schema cache|does not exist/i.test(error.message || '');
+            if (isMissingCol) {
+              const col = this.extractMissingColumn(error);
+              if (col && col !== 'id' && col !== 'title' && Object.prototype.hasOwnProperty.call(payload, col)) {
+                delete payload[col];
+                if (!missingCols.includes(col)) missingCols.push(col);
+                continue;
+              }
+            }
+            if (error.code === '23502') {
+              const nnCol = this.extractNotNullColumn(error);
+              if (nnCol && payload[nnCol] === null) {
+                payload[nnCol] = nnCol === 'duration_minutes' ? 20 : '';
+                continue;
+              }
+            }
+            break;
           }
-          if (error) return { ok: false, error: error.message };
+
+          if (lastErr) {
+            const msg = this.formatQuizError(lastErr);
+            this.lastQuizError = msg;
+            this.missingQuizCols = missingCols;
+            console.error('[Quiz Smart] saveQuiz failed:', lastErr, 'payload:', payload);
+            return { ok: false, error: msg, missingCols, missingQuestionIdsCol: missingCols.includes('question_ids') };
+          }
+
+          if (!savedRow) {
+            // Confirm write directly if RETURNING returned empty (rare RLS SELECT mismatch)
+            const { data: checkData, error: checkErr } = await this.client.from('quizzes').select('id').eq('id', quiz.id).limit(1);
+            if (checkErr || !Array.isArray(checkData) || checkData.length === 0) {
+              const msg = checkErr ? this.formatQuizError(checkErr) : 'Supabase không xác nhận được bản ghi đã lưu (kiểm tra quyền RLS/Policy trên bảng quizzes).';
+              this.lastQuizError = msg;
+              return { ok: false, error: msg, missingCols, missingQuestionIdsCol: missingCols.includes('question_ids') };
+            }
+          }
+
           rec._pending = false;
           Store.saveQuizzes(list);
-          return { ok: true, missingQuestionIdsCol };
+          this.missingQuizCols = missingCols;
+          this.lastQuizError = missingCols.length
+            ? `Bảng quizzes trên Supabase đang thiếu cột: ${missingCols.join(', ')}. Hãy chạy SQL cập nhật bảng quizzes.`
+            : '';
+          return { ok: true, missingCols, missingQuestionIdsCol: missingCols.includes('question_ids') };
         } catch (e) {
-          return { ok: false, error: e.message };
+          const msg = e.message || String(e);
+          this.lastQuizError = msg;
+          console.error('[Quiz Smart] saveQuiz exception:', e);
+          return { ok: false, error: msg, missingCols: [], missingQuestionIdsCol: false };
         }
+      },
+
+      async syncAllQuizzesToCloud() {
+        if (!this.client || !this.online) return { ok: false, message: 'Chưa kết nối Supabase Cloud.' };
+        const quizzes = [...Store.getQuizzes()];
+        let okCount = 0;
+        let lastError = '';
+        let missingCols = [];
+        for (const qz of quizzes) {
+          const r = await this.saveQuiz(qz);
+          if (r.ok) okCount++;
+          else lastError = r.error;
+          if (Array.isArray(r.missingCols) && r.missingCols.length) {
+            missingCols = Array.from(new Set([...missingCols, ...r.missingCols]));
+          }
+        }
+        if (okCount === quizzes.length && missingCols.length === 0) {
+          return { ok: true, message: `Đã đồng bộ thành công ${okCount}/${quizzes.length} bộ đề lên Supabase Cloud!` };
+        }
+        if (missingCols.length > 0 && okCount > 0) {
+          return { ok: false, message: `Đã lưu ${okCount}/${quizzes.length} bộ đề (thiếu cột: ${missingCols.join(', ')}). Hãy chạy SQL cập nhật bảng quizzes.` };
+        }
+        return { ok: false, message: `Chỉ đồng bộ được ${okCount}/${quizzes.length} bộ đề. Lỗi: ${lastError}` };
       },
 
       async deleteQuiz(quizId) {
@@ -1150,9 +1312,13 @@ GRANT ALL ON TABLE public.study_categories, public.study_topics, public.lessons,
         if (!this.client || !this.online) return { ok: false, error: 'Chưa kết nối Supabase Cloud' };
         try {
           const { error } = await this.client.from('quizzes').delete().eq('id', quizId);
-          if (error) return { ok: false, error: error.message };
+          if (error) {
+            this.lastQuizError = this.formatQuizError(error);
+            return { ok: false, error: this.lastQuizError };
+          }
           return { ok: true };
         } catch (e) {
+          this.lastQuizError = e.message;
           return { ok: false, error: e.message };
         }
       },
@@ -1306,12 +1472,12 @@ GRANT ALL ON TABLE public.study_categories, public.study_topics, public.lessons,
       showToast(State.sound ? 'Đã bật âm thanh' : 'Đã tắt âm thanh');
     }
     let toastTimer = null;
-    function showToast(msg) {
+    function showToast(msg, durationMs = 2800) {
       const el = document.getElementById('toast');
       el.textContent = msg;
       el.classList.remove('opacity-0');
       clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => el.classList.add('opacity-0'), 2800);
+      toastTimer = setTimeout(() => el.classList.add('opacity-0'), durationMs);
     }
     function copyText(text, msg) {
       if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => showToast(msg)).catch(() => prompt('Sao chép:', text));
@@ -2906,16 +3072,41 @@ GRANT ALL ON TABLE public.study_categories, public.study_topics, public.lessons,
     function renderTModule(el, moduleCode) {
       const m = MODULES.find(x => x.code === moduleCode);
       const list = Store.getQuizzes().filter(q => q.moduleType === moduleCode);
+      const pendingCount = list.filter(q => q._pending).length;
+      const showAlert = !Cloud.online || !!Cloud.lastQuizError || pendingCount > 0;
+      const alertText = !Cloud.online
+        ? 'Chưa kết nối Supabase Cloud nên bộ đề mới chỉ lưu trên trình duyệt.'
+        : Cloud.lastQuizError
+          ? Cloud.lastQuizError
+          : `Có ${pendingCount} bộ đề đang chờ đồng bộ lên Supabase Cloud.`;
       el.innerHTML = `
         <div class="bg-white rounded-2xl border border-slate-200 p-5 flex flex-wrap items-center justify-between gap-3">
           <div><h2 class="text-xl font-extrabold text-slate-900">${escapeHtml(m.name)}</h2><p class="text-xs text-slate-500">${escapeHtml(m.desc)}</p></div>
-          <button type="button" onclick="openQuizModal('${moduleCode}')" class="px-4 py-2 rounded-xl bg-brand-600 text-white font-bold text-xs"><i class="fa-solid fa-plus mr-1"></i>Tạo bộ đề mới</button>
+          <div class="flex flex-wrap gap-2">
+            ${Cloud.online ? `<button type="button" onclick="Cloud.syncAllQuizzesToCloud().then(r=>{renderTeacherPanel();showToast(r.message, r.ok?3000:6000);})" class="px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-bold text-xs"><i class="fa-solid fa-cloud-arrow-up mr-1"></i>Đồng bộ Cloud</button>` : ''}
+            <button type="button" onclick="openQuizModal('${moduleCode}')" class="px-4 py-2 rounded-xl bg-brand-600 text-white font-bold text-xs"><i class="fa-solid fa-plus mr-1"></i>Tạo bộ đề mới</button>
+          </div>
         </div>
+        ${showAlert ? `<div class="p-4 rounded-2xl border ${Cloud.lastQuizError ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-amber-50 border-amber-200 text-amber-900'} flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div class="flex-1 min-w-[220px]"><strong><i class="fa-solid fa-triangle-exclamation mr-1"></i>Trạng thái lưu Supabase:</strong> ${escapeHtml(alertText)}</div>
+          <div class="flex flex-wrap gap-2">
+            ${Cloud.online ? `<button type="button" onclick="Cloud.syncAllQuizzesToCloud().then(r=>{renderTeacherPanel();showToast(r.message, r.ok?3000:6000);})" class="px-3 py-1.5 rounded-lg bg-white border border-current/20 font-bold">Thử đồng bộ lại</button>` : `<button type="button" onclick="State.teacherSection='settings';renderTeacherNav();renderTeacherPanel();" class="px-3 py-1.5 rounded-lg bg-white border border-amber-300 font-bold">Mở cài đặt Cloud</button>`}
+            <button type="button" onclick="copyText(QUIZZES_FIX_SQL,'Đã sao chép SQL cập nhật bảng quizzes! Dán vào Supabase SQL Editor và bấm Run.')" class="px-3 py-1.5 rounded-lg bg-slate-900 text-white font-bold">Copy SQL sửa bảng quizzes</button>
+          </div>
+        </div>` : ''}
         <div class="grid md:grid-cols-2 gap-4">
-          ${list.map(qz => `<div class="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 shadow-sm">
+          ${list.map(qz => {
+            const isSynced = Cloud.online && !qz._pending;
+            return `<div class="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 shadow-sm">
             <div class="flex justify-between items-start gap-2">
-              <div><h3 class="font-extrabold text-sm text-slate-900">${escapeHtml(qz.title)}</h3><p class="text-xs text-slate-500 mt-0.5">${escapeHtml(qz.description || '')}</p></div>
-              <span class="font-mono text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200 px-2 py-0.5 rounded">${escapeHtml(qz.pinCode || '')}</span>
+              <div class="min-w-0">
+                <h3 class="font-extrabold text-sm text-slate-900">${escapeHtml(qz.title)}</h3>
+                <p class="text-xs text-slate-500 mt-0.5">${escapeHtml(qz.description || '')}</p>
+              </div>
+              <div class="flex flex-col items-end gap-1 flex-shrink-0">
+                <span class="font-mono text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200 px-2 py-0.5 rounded">${escapeHtml(qz.pinCode || '')}</span>
+                <span class="text-[10px] font-bold px-2 py-0.5 rounded-full border ${isSynced ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-800 border-amber-200'}">${isSynced ? '☁ Đã lưu Cloud' : '● Chỉ lưu cục bộ'}</span>
+              </div>
             </div>
             <div class="flex items-center justify-between text-xs pt-2 border-t border-slate-100">
               <span class="text-slate-500"><i class="fa-regular fa-clock mr-1"></i>${qz.durationMinutes}p • ${(qz.questionIds||[]).length} câu</span>
@@ -2924,7 +3115,8 @@ GRANT ALL ON TABLE public.study_categories, public.study_topics, public.lessons,
                 <button type="button" onclick="deleteQuizItem('${escapeHtml(qz.id)}')" class="text-rose-600 hover:underline">Xóa</button>
               </div>
             </div>
-          </div>`).join('') || `<div class="col-span-full bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">Chưa có bộ đề nào trong phân hệ này.</div>`}
+          </div>`;
+          }).join('') || `<div class="col-span-full bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">Chưa có bộ đề nào trong phân hệ này.</div>`}
         </div>`;
     }
 
@@ -2961,7 +3153,7 @@ GRANT ALL ON TABLE public.study_categories, public.study_topics, public.lessons,
         </div>
         <div class="flex justify-end gap-2 pt-2">
           <button type="button" onclick="closeModal('modal-generic')" class="px-4 py-2 rounded-xl bg-slate-100 font-bold">Hủy</button>
-          <button type="button" onclick="saveQuizModal('${moduleCode}', ${editId ? `'${editId}'` : 'null'})" class="px-5 py-2 rounded-xl bg-brand-600 text-white font-bold">Lưu bộ đề</button>
+          <button type="button" id="qzmSaveBtn" onclick="saveQuizModal('${moduleCode}', ${editId ? `'${editId}'` : 'null'})" class="px-5 py-2 rounded-xl bg-brand-600 text-white font-bold">Lưu bộ đề</button>
         </div>`;
       openModal('modal-generic');
     }
@@ -2969,6 +3161,8 @@ GRANT ALL ON TABLE public.study_categories, public.study_topics, public.lessons,
     async function saveQuizModal(moduleCode, editId) {
       const title = document.getElementById('qzmTitle').value.trim();
       if (!title) return showToast('Vui lòng nhập tên bộ đề!');
+      const btn = document.getElementById('qzmSaveBtn');
+      if (btn) { btn.disabled = true; btn.textContent = 'Đang lưu Cloud...'; }
       const qIds = Array.from(document.querySelectorAll('.qzm-chk:checked')).map(c => Number(c.value));
       const prev = editId ? Store.getQuizzes().find(x => x.id === editId) : null;
       const rec = {
@@ -2980,16 +3174,17 @@ GRANT ALL ON TABLE public.study_categories, public.study_topics, public.lessons,
         questionIds: qIds, isPublished: prev ? prev.isPublished !== false : true
       };
       const res = await Cloud.saveQuiz(rec);
+      if (btn) { btn.disabled = false; btn.textContent = 'Lưu bộ đề'; }
       closeModal('modal-generic');
       renderHomeModules();
       renderHomeQuizzes();
       renderTeacherPanel();
-      if (res.ok && res.missingQuestionIdsCol) {
-        showToast('Đã lưu bộ đề lên Supabase (cần chạy SQL cập nhật cột question_ids để đồng bộ danh sách câu hỏi giữa các máy).');
+      if (res.ok && res.missingCols?.length) {
+        showToast(`Đã lưu lên Supabase nhưng thiếu cột (${res.missingCols.join(', ')}). Bấm "Copy SQL sửa bảng quizzes" để bổ sung.`, 6500);
       } else if (res.ok) {
-        showToast('Đã lưu bộ đề lên Supabase Cloud!');
+        showToast('Đã lưu bộ đề lên Supabase Cloud!', 3200);
       } else {
-        showToast(`Đã lưu tạm trên trình duyệt (chưa lên Cloud: ${res.error}).`);
+        showToast(`CHƯA LƯU ĐƯỢC SUPABASE: ${res.error}`, 7000);
       }
     }
     async function deleteQuizItem(id) {

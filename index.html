@@ -456,6 +456,7 @@
       SUPA: 'quizsmart_supabase_config_v1',
       QUESTIONS: 'quizsmart_active_questions',
       QUIZZES: 'quizsmart_v2_quizzes',
+      FOLDERS: 'quizsmart_v2_quiz_folders',
       LESSONS: 'quizsmart_v2_lessons',
       TOPICS: 'quizsmart_v2_topics',
       CLASSES: 'quizsmart_v2_classes',
@@ -561,11 +562,15 @@ CREATE TABLE IF NOT EXISTS public.study_topics (
 CREATE TABLE IF NOT EXISTS public.lessons (
   id TEXT PRIMARY KEY, topic_id TEXT, title TEXT NOT NULL, grade TEXT DEFAULT 'Khối 12', description TEXT, sort_order INTEGER DEFAULT 1, is_active BOOLEAN DEFAULT TRUE, created_at TIMESTAMPTZ DEFAULT NOW()
 );
+CREATE TABLE IF NOT EXISTS public.quiz_folders (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, module_type TEXT DEFAULT 'LESSON', description TEXT, sort_order INTEGER DEFAULT 1, created_at TIMESTAMPTZ DEFAULT NOW(), updated_at TIMESTAMPTZ DEFAULT NOW()
+);
 CREATE TABLE IF NOT EXISTS public.quizzes (
-  id TEXT PRIMARY KEY, title TEXT NOT NULL, subject TEXT DEFAULT 'Tin học 12', module_type TEXT DEFAULT 'LESSON', lesson_id TEXT, topic_id TEXT, description TEXT, pin_code TEXT, duration_minutes INTEGER DEFAULT 20, max_score NUMERIC(6,2) DEFAULT 6.50, total_points INTEGER DEFAULT 26, is_published BOOLEAN DEFAULT TRUE, question_ids JSONB DEFAULT '[]'::jsonb, created_at TIMESTAMPTZ DEFAULT NOW(), updated_at TIMESTAMPTZ DEFAULT NOW()
+  id TEXT PRIMARY KEY, title TEXT NOT NULL, subject TEXT DEFAULT 'Tin học 12', module_type TEXT DEFAULT 'LESSON', folder_id TEXT, lesson_id TEXT, topic_id TEXT, description TEXT, pin_code TEXT, duration_minutes INTEGER DEFAULT 20, max_score NUMERIC(6,2) DEFAULT 6.50, total_points INTEGER DEFAULT 26, is_published BOOLEAN DEFAULT TRUE, question_ids JSONB DEFAULT '[]'::jsonb, created_at TIMESTAMPTZ DEFAULT NOW(), updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS subject TEXT DEFAULT 'Tin học 12';
 ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS module_type TEXT DEFAULT 'LESSON';
+ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS folder_id TEXT;
 ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS lesson_id TEXT;
 ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS topic_id TEXT;
 ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS description TEXT;
@@ -588,14 +593,24 @@ CREATE TABLE IF NOT EXISTS public.student_answers (
   id TEXT PRIMARY KEY, attempt_id TEXT NOT NULL, question_id BIGINT NOT NULL, question_type TEXT NOT NULL, answer_data JSONB, score_earned NUMERIC(4,2) DEFAULT 0, max_score NUMERIC(4,2) DEFAULT 0, is_correct BOOLEAN DEFAULT FALSE, created_at TIMESTAMPTZ DEFAULT NOW()
 );
 GRANT USAGE ON SCHEMA public TO anon, authenticated;
-GRANT ALL ON TABLE public.study_categories, public.study_topics, public.lessons, public.quizzes, public.quiz_rooms, public.quiz_questions, public.student_attempts, public.student_answers TO anon, authenticated;
+GRANT ALL ON TABLE public.study_categories, public.study_topics, public.lessons, public.quiz_folders, public.quizzes, public.quiz_rooms, public.quiz_questions, public.student_attempts, public.student_answers TO anon, authenticated;
 NOTIFY pgrst, 'reload schema';`;
 
-    const QUIZZES_FIX_SQL = `CREATE TABLE IF NOT EXISTS public.quizzes (
+    const QUIZZES_FIX_SQL = `CREATE TABLE IF NOT EXISTS public.quiz_folders (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  module_type TEXT DEFAULT 'LESSON',
+  description TEXT,
+  sort_order INTEGER DEFAULT 1,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS public.quizzes (
   id TEXT PRIMARY KEY,
   title TEXT NOT NULL,
   subject TEXT DEFAULT 'Tin học 12',
   module_type TEXT DEFAULT 'LESSON',
+  folder_id TEXT,
   lesson_id TEXT,
   topic_id TEXT,
   description TEXT,
@@ -612,6 +627,7 @@ NOTIFY pgrst, 'reload schema';`;
 );
 ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS subject TEXT DEFAULT 'Tin học 12';
 ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS module_type TEXT DEFAULT 'LESSON';
+ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS folder_id TEXT;
 ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS lesson_id TEXT;
 ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS topic_id TEXT;
 ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS description TEXT;
@@ -622,7 +638,12 @@ ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS question_ids JSONB DEFAULT '
 ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT NOW();
 ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
 GRANT USAGE ON SCHEMA public TO anon, authenticated;
-GRANT ALL ON TABLE public.quizzes TO anon, authenticated;
+GRANT ALL ON TABLE public.quiz_folders, public.quizzes TO anon, authenticated;
+ALTER TABLE public.quiz_folders ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Cho phep doc thu muc de" ON public.quiz_folders;
+CREATE POLICY "Cho phep doc thu muc de" ON public.quiz_folders FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Cho phep quan ly thu muc de" ON public.quiz_folders;
+CREATE POLICY "Cho phep quan ly thu muc de" ON public.quiz_folders FOR ALL USING (true) WITH CHECK (true);
 ALTER TABLE public.quizzes ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Cho phep doc bo de" ON public.quizzes;
 CREATE POLICY "Cho phep doc bo de" ON public.quizzes FOR SELECT USING (true);
@@ -900,6 +921,7 @@ NOTIFY pgrst, 'reload schema';`;
       submitting: false,
       sound: true,
       pendingImportQuestions: [],
+      activeFolderByModule: {},
       qFilter: { text: '', type: 'ALL', level: 'ALL', lesson: 'ALL' },
       rFilter: { text: '', room: 'ALL', module: 'ALL', mode: 'ALL' }
     };
@@ -909,6 +931,8 @@ NOTIFY pgrst, 'reload schema';`;
       saveQuestions(list) { writeJson(STORAGE.QUESTIONS, list); },
       getQuizzes() { const q = readJson(STORAGE.QUIZZES, null); return Array.isArray(q) && q.length ? q : SEED_QUIZZES; },
       saveQuizzes(list) { writeJson(STORAGE.QUIZZES, list); },
+      getFolders() { const f = readJson(STORAGE.FOLDERS, null); return Array.isArray(f) ? f : []; },
+      saveFolders(list) { writeJson(STORAGE.FOLDERS, list); },
       getLessons() { const l = readJson(STORAGE.LESSONS, null); return Array.isArray(l) && l.length ? l : SEED_LESSONS; },
       saveLessons(list) { writeJson(STORAGE.LESSONS, list); },
       getTopics() { const t = readJson(STORAGE.TOPICS, null); return Array.isArray(t) && t.length ? t : SEED_TOPICS; },
@@ -929,6 +953,7 @@ NOTIFY pgrst, 'reload schema';`;
       anonKey: '',
       channel: null,
       lastQuizError: '',
+      lastFolderError: '',
       missingQuizCols: [],
 
       cleanUrl(raw) {
@@ -1035,12 +1060,16 @@ NOTIFY pgrst, 'reload schema';`;
               renderHomeQuizzes();
               if (!document.getElementById('view-teacher').classList.contains('hidden')) renderTeacherPanel();
             })
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'quiz_folders' }, async () => {
+              await this.pullFolders();
+              if (!document.getElementById('view-teacher').classList.contains('hidden')) renderTeacherPanel();
+            })
             .subscribe();
         } catch (e) {}
       },
 
       async pullAll() {
-        await Promise.all([this.pullRooms(), this.pullAttempts(), this.pullQuestions(), this.pullQuizzes()]);
+        await Promise.all([this.pullRooms(), this.pullAttempts(), this.pullQuestions(), this.pullFolders(), this.pullQuizzes()]);
       },
 
       async pullRooms() {
@@ -1143,6 +1172,133 @@ NOTIFY pgrst, 'reload schema';`;
         return `${code}${error.message || String(error)}`;
       },
 
+      async pullFolders() {
+        if (!this.client || !this.online) return Store.getFolders();
+        try {
+          let { data, error } = await this.client.from('quiz_folders').select('*').order('created_at', { ascending: true });
+          if (error && (error.code === '42703' || error.code === 'PGRST204' || /created_at|schema cache/i.test(error.message || ''))) {
+            ({ data, error } = await this.client.from('quiz_folders').select('*'));
+          }
+          if (error) {
+            this.lastFolderError = `Không đọc được bảng quiz_folders: ${this.formatQuizError(error)}`;
+            console.warn('[Quiz Smart] pullFolders error:', error);
+            return Store.getFolders();
+          }
+          if (Array.isArray(data)) {
+            const mapped = data.map(f => ({
+              id: f.id,
+              name: f.name,
+              moduleType: f.module_type || 'LESSON',
+              description: f.description || '',
+              sortOrder: Number(f.sort_order) || 1,
+              createdAt: f.created_at ? new Date(f.created_at).getTime() : Date.now(),
+              _pending: false
+            }));
+            const remoteIds = new Set(mapped.map(x => x.id));
+            const pending = Store.getFolders().filter(x => x._pending && !remoteIds.has(x.id));
+            const merged = [...mapped, ...pending];
+            Store.saveFolders(merged);
+            if (pending.length === 0) this.lastFolderError = '';
+            return merged;
+          }
+        } catch (e) {
+          this.lastFolderError = `Lỗi đọc bảng quiz_folders: ${e.message}`;
+          console.warn('[Quiz Smart] pullFolders exception:', e);
+        }
+        return Store.getFolders();
+      },
+
+      async saveFolder(folder) {
+        const list = [...Store.getFolders()];
+        const idx = list.findIndex(f => f.id === folder.id);
+        const rec = { ...folder, _pending: true };
+        if (idx >= 0) list[idx] = rec; else list.push(rec);
+        Store.saveFolders(list);
+
+        if (!this.client || !this.online) {
+          const msg = 'Chưa kết nối Supabase Cloud';
+          this.lastFolderError = msg;
+          return { ok: false, error: msg };
+        }
+        try {
+          const payload = {
+            id: folder.id,
+            name: String(folder.name || '').trim(),
+            module_type: folder.moduleType || 'LESSON',
+            description: folder.description || '',
+            sort_order: Number(folder.sortOrder) || list.length,
+            updated_at: new Date().toISOString()
+          };
+          let lastErr = null;
+          let savedRow = null;
+          for (let attempt = 0; attempt < 6; attempt++) {
+            const { data, error } = await this.client.from('quiz_folders').upsert(payload, { onConflict: 'id' }).select();
+            if (!error) {
+              savedRow = Array.isArray(data) && data.length > 0 ? data[0] : null;
+              lastErr = null;
+              break;
+            }
+            lastErr = error;
+            const isMissingCol = error.code === '42703' || error.code === 'PGRST204' || /schema cache|does not exist/i.test(error.message || '');
+            if (isMissingCol) {
+              const col = this.extractMissingColumn(error);
+              if (col && col !== 'id' && col !== 'name' && Object.prototype.hasOwnProperty.call(payload, col)) {
+                delete payload[col];
+                continue;
+              }
+            }
+            break;
+          }
+          if (lastErr) {
+            const msg = this.formatQuizError(lastErr);
+            this.lastFolderError = msg;
+            console.error('[Quiz Smart] saveFolder failed:', lastErr);
+            return { ok: false, error: msg };
+          }
+          if (!savedRow) {
+            const { data: chk, error: chkErr } = await this.client.from('quiz_folders').select('id').eq('id', folder.id).limit(1);
+            if (chkErr || !Array.isArray(chk) || chk.length === 0) {
+              const msg = chkErr ? this.formatQuizError(chkErr) : 'Supabase không xác nhận được thư mục đã lưu.';
+              this.lastFolderError = msg;
+              return { ok: false, error: msg };
+            }
+          }
+          rec._pending = false;
+          Store.saveFolders(list);
+          this.lastFolderError = '';
+          return { ok: true };
+        } catch (e) {
+          const msg = e.message || String(e);
+          this.lastFolderError = msg;
+          return { ok: false, error: msg };
+        }
+      },
+
+      async deleteFolder(folderId) {
+        // Move quizzes in this folder to Unassigned so no quiz is lost
+        const affected = Store.getQuizzes().filter(q => q.folderId === folderId);
+        const updatedQuizzes = Store.getQuizzes().map(q => q.folderId === folderId ? { ...q, folderId: '', _pending: true } : q);
+        Store.saveQuizzes(updatedQuizzes);
+        Store.saveFolders(Store.getFolders().filter(f => f.id !== folderId));
+
+        if (!this.client || !this.online) return { ok: false, error: 'Chưa kết nối Supabase Cloud' };
+        try {
+          for (const qz of affected) {
+            await this.saveQuiz({ ...qz, folderId: '' });
+          }
+          const { error } = await this.client.from('quiz_folders').delete().eq('id', folderId);
+          if (error) {
+            this.lastFolderError = this.formatQuizError(error);
+            return { ok: false, error: this.lastFolderError };
+          }
+          this.lastFolderError = '';
+          return { ok: true };
+        } catch (e) {
+          this.lastFolderError = e.message;
+          return { ok: false, error: e.message };
+        }
+      },
+
       async pullQuizzes() {
         if (!this.client || !this.online) return Store.getQuizzes();
         try {
@@ -1163,11 +1319,15 @@ NOTIFY pgrst, 'reload schema';`;
               const qIds = Array.isArray(q.question_ids)
                 ? q.question_ids.map(Number)
                 : (prev?.questionIds || []);
+              const folderId = Object.prototype.hasOwnProperty.call(q, 'folder_id')
+                ? (q.folder_id || '')
+                : (prev?.folderId || '');
               return {
                 id: q.id,
                 title: q.title,
                 subject: q.subject || 'Tin học 12',
                 moduleType: q.module_type || 'LESSON',
+                folderId,
                 lessonId: q.lesson_id || '',
                 topicId: q.topic_id || '',
                 durationMinutes: Number(q.duration_minutes) || 20,
@@ -1211,6 +1371,7 @@ NOTIFY pgrst, 'reload schema';`;
             title: quiz.title,
             subject: quiz.subject || 'Tin học 12',
             module_type: quiz.moduleType || 'LESSON',
+            folder_id: quiz.folderId || null,
             lesson_id: quiz.lessonId || null,
             topic_id: quiz.topicId || null,
             description: quiz.description || '',
@@ -1286,6 +1447,14 @@ NOTIFY pgrst, 'reload schema';`;
 
       async syncAllQuizzesToCloud() {
         if (!this.client || !this.online) return { ok: false, message: 'Chưa kết nối Supabase Cloud.' };
+        const folders = [...Store.getFolders()];
+        let folderOk = 0;
+        let lastFolderErr = '';
+        for (const f of folders) {
+          const rf = await this.saveFolder(f);
+          if (rf.ok) folderOk++;
+          else lastFolderErr = rf.error;
+        }
         const quizzes = [...Store.getQuizzes()];
         let okCount = 0;
         let lastError = '';
@@ -1298,13 +1467,13 @@ NOTIFY pgrst, 'reload schema';`;
             missingCols = Array.from(new Set([...missingCols, ...r.missingCols]));
           }
         }
-        if (okCount === quizzes.length && missingCols.length === 0) {
-          return { ok: true, message: `Đã đồng bộ thành công ${okCount}/${quizzes.length} bộ đề lên Supabase Cloud!` };
+        if (okCount === quizzes.length && folderOk === folders.length && missingCols.length === 0) {
+          return { ok: true, message: `Đã đồng bộ thành công ${folderOk}/${folders.length} thư mục và ${okCount}/${quizzes.length} bộ đề lên Supabase Cloud!` };
         }
         if (missingCols.length > 0 && okCount > 0) {
-          return { ok: false, message: `Đã lưu ${okCount}/${quizzes.length} bộ đề (thiếu cột: ${missingCols.join(', ')}). Hãy chạy SQL cập nhật bảng quizzes.` };
+          return { ok: false, message: `Đã lưu ${okCount}/${quizzes.length} bộ đề, ${folderOk}/${folders.length} thư mục (thiếu cột: ${missingCols.join(', ')}). Hãy chạy SQL cập nhật bảng quizzes.` };
         }
-        return { ok: false, message: `Chỉ đồng bộ được ${okCount}/${quizzes.length} bộ đề. Lỗi: ${lastError}` };
+        return { ok: false, message: `Đã đồng bộ ${folderOk}/${folders.length} thư mục, ${okCount}/${quizzes.length} bộ đề. Lỗi: ${lastError || lastFolderErr}` };
       },
 
       async deleteQuiz(quizId) {
@@ -1440,6 +1609,11 @@ NOTIFY pgrst, 'reload schema';`;
         for (const r of Store.getRooms()) {
           await this.saveRoom(r);
         }
+        let syncedFolders = 0;
+        for (const f of Store.getFolders()) {
+          const rf = await this.saveFolder(f);
+          if (rf.ok) syncedFolders++;
+        }
         let syncedQuizzes = 0;
         for (const qz of Store.getQuizzes()) {
           const rq = await this.saveQuiz(qz);
@@ -1448,7 +1622,7 @@ NOTIFY pgrst, 'reload schema';`;
         for (const q of Store.getQuestions()) {
           await this.saveQuestion(q);
         }
-        return { ok: true, message: `Đã đồng bộ thành công (${syncedAttempts} lượt làm bài mới, ${Store.getRooms().length} phòng, ${syncedQuizzes} bộ đề, ${Store.getQuestions().length} câu hỏi).` };
+        return { ok: true, message: `Đã đồng bộ thành công (${syncedAttempts} lượt làm bài mới, ${Store.getRooms().length} phòng, ${syncedFolders} thư mục, ${syncedQuizzes} bộ đề, ${Store.getQuestions().length} câu hỏi).` };
       }
     };
 
@@ -3069,37 +3243,156 @@ NOTIFY pgrst, 'reload schema';`;
     }
 
     // ---------- 3–6. FOUR MODULES MANAGER ----------
+    function getModuleFolders(moduleCode) {
+      return Store.getFolders().filter(f => f.moduleType === moduleCode);
+    }
+
+    function setActiveModuleFolder(moduleCode, folderId) {
+      if (!State.activeFolderByModule) State.activeFolderByModule = {};
+      State.activeFolderByModule[moduleCode] = folderId;
+      renderTeacherPanel();
+    }
+
+    async function promptCreateFolder(moduleCode) {
+      const name = prompt('Nhập tên thư mục mới (ví dụ: Giữa HKI, Chương 1, Lớp 12A1...):');
+      if (!name || !name.trim()) return;
+      const folder = {
+        id: 'fld-' + Date.now(),
+        name: name.trim(),
+        moduleType: moduleCode,
+        description: '',
+        sortOrder: getModuleFolders(moduleCode).length + 1
+      };
+      const res = await Cloud.saveFolder(folder);
+      if (!State.activeFolderByModule) State.activeFolderByModule = {};
+      State.activeFolderByModule[moduleCode] = folder.id;
+      renderTeacherPanel();
+      showToast(res.ok ? `Đã tạo thư mục "${folder.name}" trên Supabase Cloud!` : `Đã tạo tạm thư mục cục bộ (chưa lên Cloud: ${res.error}).`, res.ok ? 3000 : 6000);
+    }
+
+    async function promptRenameFolder(moduleCode, folderId) {
+      const existing = Store.getFolders().find(f => f.id === folderId);
+      if (!existing) return;
+      const name = prompt('Đổi tên thư mục:', existing.name);
+      if (!name || !name.trim() || name.trim() === existing.name) return;
+      const res = await Cloud.saveFolder({ ...existing, name: name.trim() });
+      renderTeacherPanel();
+      showToast(res.ok ? `Đã đổi tên thư mục thành "${name.trim()}" trên Cloud!` : `Đã đổi cục bộ (chưa lên Cloud: ${res.error}).`, res.ok ? 3000 : 6000);
+    }
+
+    async function deleteFolderItem(moduleCode, folderId) {
+      const existing = Store.getFolders().find(f => f.id === folderId);
+      if (!existing) return;
+      if (!confirm(`Xóa thư mục "${existing.name}"? Các bộ đề bên trong sẽ được chuyển về "Chưa phân loại" (không bị mất đề).`)) return;
+      const res = await Cloud.deleteFolder(folderId);
+      if (State.activeFolderByModule?.[moduleCode] === folderId) {
+        State.activeFolderByModule[moduleCode] = 'ALL';
+      }
+      renderTeacherPanel();
+      showToast(res.ok ? 'Đã xóa thư mục trên Supabase Cloud.' : `Đã xóa cục bộ (Cloud: ${res.error}).`, res.ok ? 3000 : 5000);
+    }
+
+    function toggleInlineNewFolder() {
+      const wrap = document.getElementById('qzmNewFolderWrap');
+      if (!wrap) return;
+      wrap.classList.toggle('hidden');
+      if (!wrap.classList.contains('hidden')) {
+        setTimeout(() => document.getElementById('qzmNewFolderName')?.focus(), 50);
+      }
+    }
+
+    async function createFolderFromQuizModal(moduleCode) {
+      const inp = document.getElementById('qzmNewFolderName');
+      const btn = document.getElementById('qzmNewFolderBtn');
+      const name = (inp?.value || '').trim();
+      if (!name) return showToast('Vui lòng nhập tên thư mục!');
+      if (btn) { btn.disabled = true; btn.textContent = 'Đang tạo...'; }
+      const folder = {
+        id: 'fld-' + Date.now(),
+        name,
+        moduleType: moduleCode,
+        description: '',
+        sortOrder: getModuleFolders(moduleCode).length + 1
+      };
+      const res = await Cloud.saveFolder(folder);
+      if (btn) { btn.disabled = false; btn.textContent = 'Tạo'; }
+      const sel = document.getElementById('qzmFolder');
+      if (sel) {
+        const opt = document.createElement('option');
+        opt.value = folder.id;
+        opt.textContent = folder.name;
+        sel.appendChild(opt);
+        sel.value = folder.id;
+      }
+      if (inp) inp.value = '';
+      document.getElementById('qzmNewFolderWrap')?.classList.add('hidden');
+      if (!State.activeFolderByModule) State.activeFolderByModule = {};
+      State.activeFolderByModule[moduleCode] = folder.id;
+      renderTeacherPanel();
+      showToast(res.ok ? `Đã tạo thư mục "${name}" trên Supabase Cloud!` : `Đã tạo tạm thư mục "${name}" (chưa lên Cloud: ${res.error}).`, res.ok ? 3000 : 6000);
+    }
+
     function renderTModule(el, moduleCode) {
       const m = MODULES.find(x => x.code === moduleCode);
-      const list = Store.getQuizzes().filter(q => q.moduleType === moduleCode);
-      const pendingCount = list.filter(q => q._pending).length;
-      const showAlert = !Cloud.online || !!Cloud.lastQuizError || pendingCount > 0;
+      const allModuleQuizzes = Store.getQuizzes().filter(q => q.moduleType === moduleCode);
+      const folders = getModuleFolders(moduleCode);
+      const folderMap = new Map(folders.map(f => [f.id, f]));
+      let activeFolder = State.activeFolderByModule?.[moduleCode] || 'ALL';
+      if (activeFolder !== 'ALL' && activeFolder !== 'UNASSIGNED' && !folderMap.has(activeFolder)) {
+        activeFolder = 'ALL';
+      }
+      const list = activeFolder === 'ALL'
+        ? allModuleQuizzes
+        : activeFolder === 'UNASSIGNED'
+          ? allModuleQuizzes.filter(q => !q.folderId || !folderMap.has(q.folderId))
+          : allModuleQuizzes.filter(q => q.folderId === activeFolder);
+      const unassignedCount = allModuleQuizzes.filter(q => !q.folderId || !folderMap.has(q.folderId)).length;
+      const pendingCount = allModuleQuizzes.filter(q => q._pending).length + folders.filter(f => f._pending).length;
+      const combinedError = [Cloud.lastQuizError, Cloud.lastFolderError].filter(Boolean).join(' • ');
+      const showAlert = !Cloud.online || !!combinedError || pendingCount > 0;
       const alertText = !Cloud.online
-        ? 'Chưa kết nối Supabase Cloud nên bộ đề mới chỉ lưu trên trình duyệt.'
-        : Cloud.lastQuizError
-          ? Cloud.lastQuizError
-          : `Có ${pendingCount} bộ đề đang chờ đồng bộ lên Supabase Cloud.`;
+        ? 'Chưa kết nối Supabase Cloud nên thư mục và bộ đề mới chỉ lưu trên trình duyệt.'
+        : combinedError
+          ? combinedError
+          : `Có ${pendingCount} mục (bộ đề/thư mục) đang chờ đồng bộ lên Supabase Cloud.`;
       el.innerHTML = `
         <div class="bg-white rounded-2xl border border-slate-200 p-5 flex flex-wrap items-center justify-between gap-3">
           <div><h2 class="text-xl font-extrabold text-slate-900">${escapeHtml(m.name)}</h2><p class="text-xs text-slate-500">${escapeHtml(m.desc)}</p></div>
           <div class="flex flex-wrap gap-2">
             ${Cloud.online ? `<button type="button" onclick="Cloud.syncAllQuizzesToCloud().then(r=>{renderTeacherPanel();showToast(r.message, r.ok?3000:6000);})" class="px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-bold text-xs"><i class="fa-solid fa-cloud-arrow-up mr-1"></i>Đồng bộ Cloud</button>` : ''}
+            <button type="button" onclick="promptCreateFolder('${moduleCode}')" class="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold text-xs"><i class="fa-solid fa-folder-plus mr-1"></i>Tạo thư mục</button>
             <button type="button" onclick="openQuizModal('${moduleCode}')" class="px-4 py-2 rounded-xl bg-brand-600 text-white font-bold text-xs"><i class="fa-solid fa-plus mr-1"></i>Tạo bộ đề mới</button>
           </div>
         </div>
-        ${showAlert ? `<div class="p-4 rounded-2xl border ${Cloud.lastQuizError ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-amber-50 border-amber-200 text-amber-900'} flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div class="bg-white rounded-2xl border border-slate-200 p-3 flex flex-wrap items-center gap-2 text-xs">
+          <span class="font-bold text-slate-500 px-1"><i class="fa-solid fa-folder-open mr-1 text-amber-500"></i>Thư mục:</span>
+          <button type="button" onclick="setActiveModuleFolder('${moduleCode}','ALL')" class="px-3 py-1.5 rounded-xl font-bold border transition ${activeFolder==='ALL' ? 'bg-brand-600 text-white border-brand-600' : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'}">Tất cả (${allModuleQuizzes.length})</button>
+          <button type="button" onclick="setActiveModuleFolder('${moduleCode}','UNASSIGNED')" class="px-3 py-1.5 rounded-xl font-bold border transition ${activeFolder==='UNASSIGNED' ? 'bg-brand-600 text-white border-brand-600' : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'}">Chưa phân loại (${unassignedCount})</button>
+          ${folders.map(f => {
+            const cnt = allModuleQuizzes.filter(q => q.folderId === f.id).length;
+            const active = activeFolder === f.id;
+            return `<button type="button" onclick="setActiveModuleFolder('${moduleCode}','${escapeHtml(f.id)}')" class="px-3 py-1.5 rounded-xl font-bold border transition flex items-center gap-1.5 ${active ? 'bg-amber-500 text-white border-amber-500' : 'bg-amber-50/70 text-amber-900 border-amber-200 hover:bg-amber-100'}"><i class="fa-solid fa-folder text-[11px]"></i><span>${escapeHtml(f.name)} (${cnt})</span>${f._pending ? '<span class="w-1.5 h-1.5 rounded-full bg-rose-500" title="Chưa đồng bộ Cloud"></span>' : ''}</button>`;
+          }).join('')}
+          ${activeFolder !== 'ALL' && activeFolder !== 'UNASSIGNED' ? `<div class="ml-auto flex items-center gap-2 pl-2 border-l border-slate-200">
+            <button type="button" onclick="promptRenameFolder('${moduleCode}','${escapeHtml(activeFolder)}')" class="text-[11px] font-bold text-brand-600 hover:underline"><i class="fa-solid fa-pen mr-0.5"></i>Đổi tên</button>
+            <button type="button" onclick="deleteFolderItem('${moduleCode}','${escapeHtml(activeFolder)}')" class="text-[11px] font-bold text-rose-600 hover:underline"><i class="fa-solid fa-trash mr-0.5"></i>Xóa thư mục</button>
+          </div>` : ''}
+        </div>
+        ${showAlert ? `<div class="p-4 rounded-2xl border ${combinedError ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-amber-50 border-amber-200 text-amber-900'} flex flex-wrap items-center justify-between gap-3 text-xs">
           <div class="flex-1 min-w-[220px]"><strong><i class="fa-solid fa-triangle-exclamation mr-1"></i>Trạng thái lưu Supabase:</strong> ${escapeHtml(alertText)}</div>
           <div class="flex flex-wrap gap-2">
             ${Cloud.online ? `<button type="button" onclick="Cloud.syncAllQuizzesToCloud().then(r=>{renderTeacherPanel();showToast(r.message, r.ok?3000:6000);})" class="px-3 py-1.5 rounded-lg bg-white border border-current/20 font-bold">Thử đồng bộ lại</button>` : `<button type="button" onclick="State.teacherSection='settings';renderTeacherNav();renderTeacherPanel();" class="px-3 py-1.5 rounded-lg bg-white border border-amber-300 font-bold">Mở cài đặt Cloud</button>`}
-            <button type="button" onclick="copyText(QUIZZES_FIX_SQL,'Đã sao chép SQL cập nhật bảng quizzes! Dán vào Supabase SQL Editor và bấm Run.')" class="px-3 py-1.5 rounded-lg bg-slate-900 text-white font-bold">Copy SQL sửa bảng quizzes</button>
+            <button type="button" onclick="copyText(QUIZZES_FIX_SQL,'Đã sao chép SQL cập nhật bảng quizzes & quiz_folders! Dán vào Supabase SQL Editor và bấm Run.')" class="px-3 py-1.5 rounded-lg bg-slate-900 text-white font-bold">Copy SQL sửa bảng quizzes &amp; thư mục</button>
           </div>
         </div>` : ''}
         <div class="grid md:grid-cols-2 gap-4">
           ${list.map(qz => {
             const isSynced = Cloud.online && !qz._pending;
+            const fObj = qz.folderId ? folderMap.get(qz.folderId) : null;
             return `<div class="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 shadow-sm">
             <div class="flex justify-between items-start gap-2">
               <div class="min-w-0">
+                ${fObj ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 mb-1 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold"><i class="fa-solid fa-folder"></i>${escapeHtml(fObj.name)}</span>` : ''}
                 <h3 class="font-extrabold text-sm text-slate-900">${escapeHtml(qz.title)}</h3>
                 <p class="text-xs text-slate-500 mt-0.5">${escapeHtml(qz.description || '')}</p>
               </div>
@@ -3116,13 +3409,18 @@ NOTIFY pgrst, 'reload schema';`;
               </div>
             </div>
           </div>`;
-          }).join('') || `<div class="col-span-full bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">Chưa có bộ đề nào trong phân hệ này.</div>`}
+          }).join('') || `<div class="col-span-full bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">Chưa có bộ đề nào trong thư mục này.</div>`}
         </div>`;
     }
 
     function openQuizModal(moduleCode, editId = null, preselectIds = null) {
       const qz = editId ? Store.getQuizzes().find(x => x.id === editId) : null;
       const allQs = Store.getQuestions();
+      const folders = getModuleFolders(moduleCode);
+      const activeFolder = State.activeFolderByModule?.[moduleCode];
+      const defaultFolderId = qz
+        ? (qz.folderId || '')
+        : (activeFolder && activeFolder !== 'ALL' && activeFolder !== 'UNASSIGNED' && folders.some(f => f.id === activeFolder) ? activeFolder : '');
       const baseIds = preselectIds && preselectIds.length
         ? preselectIds
         : (qz?.questionIds || allQs.map(x => x.id));
@@ -3134,6 +3432,20 @@ NOTIFY pgrst, 'reload schema';`;
           <button type="button" onclick="openParserFromQuizModal('${moduleCode}', ${editId ? `'${editId}'` : 'null'})" class="px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-[11px] font-bold flex items-center gap-1"><i class="fa-solid fa-wand-magic-sparkles"></i> Question Parser</button>
         </div>
         <div><label class="font-bold block mb-1">Tên bộ đề *</label><input id="qzmTitle" value="${escapeHtml(qz?.title || '')}" placeholder="Ví dụ: Đề ôn tập giữa HKI - Tin học 12" class="w-full px-3 py-2 rounded-xl border border-slate-200"></div>
+        <div class="space-y-2">
+          <label class="font-bold block">Thư mục lưu trữ (tùy chọn)</label>
+          <div class="flex gap-2">
+            <select id="qzmFolder" class="flex-1 px-3 py-2 rounded-xl border border-slate-200 bg-white">
+              <option value="">-- Chưa phân loại --</option>
+              ${folders.map(f => `<option value="${escapeHtml(f.id)}" ${defaultFolderId===f.id?'selected':''}>${escapeHtml(f.name)}</option>`).join('')}
+            </select>
+            <button type="button" onclick="toggleInlineNewFolder()" class="px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold text-xs flex-shrink-0"><i class="fa-solid fa-folder-plus mr-1"></i>Thư mục mới</button>
+          </div>
+          <div id="qzmNewFolderWrap" class="hidden flex gap-2 p-2.5 rounded-xl bg-amber-50/70 border border-amber-200">
+            <input id="qzmNewFolderName" placeholder="Nhập tên thư mục mới..." class="flex-1 px-3 py-1.5 rounded-lg border border-amber-200 bg-white text-xs" onkeydown="if(event.key==='Enter'){event.preventDefault();createFolderFromQuizModal('${moduleCode}');}">
+            <button type="button" id="qzmNewFolderBtn" onclick="createFolderFromQuizModal('${moduleCode}')" class="px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs">Tạo</button>
+          </div>
+        </div>
         <div class="grid grid-cols-2 gap-3">
           <div><label class="font-bold block mb-1">Thời gian (phút)</label><input type="number" id="qzmDur" value="${qz?.durationMinutes || 20}" class="w-full px-3 py-2 rounded-xl border border-slate-200"></div>
           <div><label class="font-bold block mb-1">Mã PIN</label><input id="qzmPin" value="${escapeHtml(qz?.pinCode || String(Math.floor(100000 + Math.random()*900000)))}" class="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono"></div>
@@ -3164,10 +3476,12 @@ NOTIFY pgrst, 'reload schema';`;
       const btn = document.getElementById('qzmSaveBtn');
       if (btn) { btn.disabled = true; btn.textContent = 'Đang lưu Cloud...'; }
       const qIds = Array.from(document.querySelectorAll('.qzm-chk:checked')).map(c => Number(c.value));
+      const folderId = document.getElementById('qzmFolder')?.value || '';
       const prev = editId ? Store.getQuizzes().find(x => x.id === editId) : null;
       const rec = {
         ...(prev || {}),
         id: editId || ('qz-' + Date.now()), title, moduleType: moduleCode,
+        folderId,
         durationMinutes: Number(document.getElementById('qzmDur').value) || 20,
         pinCode: document.getElementById('qzmPin').value.trim(),
         description: document.getElementById('qzmDesc').value.trim(),
@@ -3180,7 +3494,7 @@ NOTIFY pgrst, 'reload schema';`;
       renderHomeQuizzes();
       renderTeacherPanel();
       if (res.ok && res.missingCols?.length) {
-        showToast(`Đã lưu lên Supabase nhưng thiếu cột (${res.missingCols.join(', ')}). Bấm "Copy SQL sửa bảng quizzes" để bổ sung.`, 6500);
+        showToast(`Đã lưu lên Supabase nhưng thiếu cột (${res.missingCols.join(', ')}). Bấm "Copy SQL sửa bảng quizzes & thư mục" để bổ sung.`, 6500);
       } else if (res.ok) {
         showToast('Đã lưu bộ đề lên Supabase Cloud!', 3200);
       } else {

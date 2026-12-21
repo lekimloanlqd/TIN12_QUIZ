@@ -62,12 +62,23 @@ VALUES
   ('bai-8-dinh-dang', 'topic-f', 'Bài 8: Định Dạng Văn Bản & Siêu Liên Kết', 'Thẻ định dạng văn bản, danh sách, siêu liên kết <a>.', 8)
 ON CONFLICT (id) DO NOTHING;
 
--- 4. BẢNG BỘ ĐỀ / BÀI KIỂM TRA (QUIZZES)
+-- 4. BẢNG BỘ ĐỀ / BÀI KIỂM TRA (QUIZZES) & THƯ MỤC ĐỀ THI (QUIZ FOLDERS)
+CREATE TABLE IF NOT EXISTS public.quiz_folders (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    module_type TEXT DEFAULT 'LESSON',
+    description TEXT,
+    sort_order INTEGER DEFAULT 1,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
 CREATE TABLE IF NOT EXISTS public.quizzes (
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL,
     subject TEXT DEFAULT 'Tin học 12',
     module_type TEXT DEFAULT 'LESSON',
+    folder_id TEXT,
     lesson_id TEXT,
     topic_id TEXT,
     description TEXT,
@@ -86,6 +97,7 @@ CREATE TABLE IF NOT EXISTS public.quizzes (
 -- Migration an toàn cho bảng quizzes đã tồn tại từ bản cũ
 ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS subject TEXT DEFAULT 'Tin học 12';
 ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS module_type TEXT DEFAULT 'LESSON';
+ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS folder_id TEXT;
 ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS lesson_id TEXT;
 ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS topic_id TEXT;
 ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS description TEXT;
@@ -95,6 +107,8 @@ ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS is_published BOOLEAN DEFAULT
 ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS question_ids JSONB DEFAULT '[]'::jsonb;
 ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT NOW();
 ALTER TABLE public.quizzes ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
+CREATE INDEX IF NOT EXISTS idx_quiz_folders_module ON public.quiz_folders (module_type);
+CREATE INDEX IF NOT EXISTS idx_quizzes_folder_id ON public.quizzes (folder_id);
 
 -- 5. BẢNG LƯU TRỮ KẾT QUẢ LÀM BÀI CỦA HỌC SINH (STUDENT ATTEMPTS)
 CREATE TABLE IF NOT EXISTS public.student_attempts (
@@ -251,6 +265,7 @@ GRANT USAGE ON SCHEMA public TO anon, authenticated;
 GRANT ALL ON TABLE public.study_categories TO anon, authenticated;
 GRANT ALL ON TABLE public.study_topics TO anon, authenticated;
 GRANT ALL ON TABLE public.lessons TO anon, authenticated;
+GRANT ALL ON TABLE public.quiz_folders TO anon, authenticated;
 GRANT ALL ON TABLE public.quizzes TO anon, authenticated;
 GRANT ALL ON TABLE public.student_attempts TO anon, authenticated;
 GRANT ALL ON TABLE public.student_answers TO anon, authenticated;
@@ -263,6 +278,7 @@ GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated;
 ALTER TABLE public.study_categories ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.study_topics ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.lessons ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.quiz_folders ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.quizzes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.student_attempts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.student_answers ENABLE ROW LEVEL SECURITY;
@@ -288,6 +304,11 @@ DROP POLICY IF EXISTS "Cho phep doc bai hoc" ON public.lessons;
 CREATE POLICY "Cho phep doc bai hoc" ON public.lessons FOR SELECT USING (true);
 DROP POLICY IF EXISTS "Cho phep quan ly bai hoc" ON public.lessons;
 CREATE POLICY "Cho phep quan ly bai hoc" ON public.lessons FOR ALL USING (true);
+
+DROP POLICY IF EXISTS "Cho phep doc thu muc de" ON public.quiz_folders;
+CREATE POLICY "Cho phep doc thu muc de" ON public.quiz_folders FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Cho phep quan ly thu muc de" ON public.quiz_folders;
+CREATE POLICY "Cho phep quan ly thu muc de" ON public.quiz_folders FOR ALL USING (true) WITH CHECK (true);
 
 DROP POLICY IF EXISTS "Cho phep doc bo de" ON public.quizzes;
 CREATE POLICY "Cho phep doc bo de" ON public.quizzes FOR SELECT USING (true);
@@ -345,6 +366,13 @@ END $$;
 DO $$
 BEGIN
     ALTER PUBLICATION supabase_realtime ADD TABLE public.quizzes;
+EXCEPTION WHEN OTHERS THEN
+    NULL;
+END $$;
+
+DO $$
+BEGIN
+    ALTER PUBLICATION supabase_realtime ADD TABLE public.quiz_folders;
 EXCEPTION WHEN OTHERS THEN
     NULL;
 END $$;

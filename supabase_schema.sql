@@ -199,6 +199,7 @@ CREATE TABLE IF NOT EXISTS public.quiz_questions (
     lesson_id TEXT DEFAULT 'bai-7-html',
     quiz_ids JSONB DEFAULT '[]'::jsonb,
     image_url TEXT,
+    images JSONB DEFAULT '[]'::jsonb,
     source TEXT,
     prompt TEXT NOT NULL,
     options JSONB,
@@ -218,7 +219,30 @@ ALTER TABLE public.quiz_questions ADD COLUMN IF NOT EXISTS topic_id TEXT;
 ALTER TABLE public.quiz_questions ADD COLUMN IF NOT EXISTS lesson_id TEXT DEFAULT 'bai-7-html';
 ALTER TABLE public.quiz_questions ADD COLUMN IF NOT EXISTS quiz_ids JSONB DEFAULT '[]'::jsonb;
 ALTER TABLE public.quiz_questions ADD COLUMN IF NOT EXISTS image_url TEXT;
+ALTER TABLE public.quiz_questions ADD COLUMN IF NOT EXISTS images JSONB DEFAULT '[]'::jsonb;
 ALTER TABLE public.quiz_questions ADD COLUMN IF NOT EXISTS source TEXT;
+
+-- 7B. BẢNG LƯU METADATA HÌNH ẢNH ĐỀ THI (LIÊN KẾT SUPABASE STORAGE exam-images)
+CREATE TABLE IF NOT EXISTS public.question_images (
+    image_id TEXT PRIMARY KEY,
+    exam_id TEXT DEFAULT 'bank',
+    question_id BIGINT,
+    storage_path TEXT,
+    image_url TEXT NOT NULL,
+    file_name TEXT,
+    file_type TEXT,
+    width INTEGER,
+    height INTEGER,
+    position TEXT DEFAULT 'after_question',
+    alt TEXT,
+    caption TEXT,
+    align TEXT DEFAULT 'center',
+    width_pct INTEGER DEFAULT 100,
+    uploaded_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_question_images_qid ON public.question_images (question_id);
+CREATE INDEX IF NOT EXISTS idx_question_images_exam ON public.question_images (exam_id);
 
 -- 8. BẢNG LOG CHI TIẾT CÂU TRẢ LỜI (PHỤC VỤ PHÂN TÍCH TỶ LỆ SAI TỪNG CÂU)
 CREATE TABLE IF NOT EXISTS public.student_answers (
@@ -271,6 +295,7 @@ GRANT ALL ON TABLE public.student_attempts TO anon, authenticated;
 GRANT ALL ON TABLE public.student_answers TO anon, authenticated;
 GRANT ALL ON TABLE public.quiz_rooms TO anon, authenticated;
 GRANT ALL ON TABLE public.quiz_questions TO anon, authenticated;
+GRANT ALL ON TABLE public.question_images TO anon, authenticated;
 GRANT ALL ON TABLE public.quiz_settings TO anon, authenticated;
 GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated;
 
@@ -284,6 +309,7 @@ ALTER TABLE public.student_attempts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.student_answers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.quiz_rooms ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.quiz_questions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.question_images ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.quiz_settings ENABLE ROW LEVEL SECURITY;
 
 -- 12. CHÍNH SÁCH BẢO MẬT (RLS POLICIES)
@@ -341,7 +367,33 @@ CREATE POLICY "Cho phep xoa phong" ON public.quiz_rooms FOR DELETE USING (true);
 DROP POLICY IF EXISTS "Cho phep doc ngan hang cau hoi" ON public.quiz_questions;
 CREATE POLICY "Cho phep doc ngan hang cau hoi" ON public.quiz_questions FOR SELECT USING (true);
 DROP POLICY IF EXISTS "Cho phep quan ly cau hoi" ON public.quiz_questions;
-CREATE POLICY "Cho phep quan ly cau hoi" ON public.quiz_questions FOR ALL USING (true);
+CREATE POLICY "Cho phep quan ly cau hoi" ON public.quiz_questions FOR ALL USING (true) WITH CHECK (true);
+
+DROP POLICY IF EXISTS "Cho phep doc anh cau hoi" ON public.question_images;
+CREATE POLICY "Cho phep doc anh cau hoi" ON public.question_images FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Cho phep quan ly anh cau hoi" ON public.question_images;
+CREATE POLICY "Cho phep quan ly anh cau hoi" ON public.question_images FOR ALL USING (true) WITH CHECK (true);
+
+-- 12B. SUPABASE STORAGE BUCKET CHO HINH ANH DE THI (exam-images)
+-- Khuyen nghi production: gioi han INSERT/UPDATE/DELETE theo auth.uid() khi bat Supabase Auth cho giao vien.
+INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+VALUES (
+    'exam-images',
+    'exam-images',
+    true,
+    10485760,
+    ARRAY['image/png', 'image/jpeg', 'image/webp', 'image/gif']
+)
+ON CONFLICT (id) DO NOTHING;
+
+DROP POLICY IF EXISTS "Cho phep xem anh de thi" ON storage.objects;
+CREATE POLICY "Cho phep xem anh de thi" ON storage.objects FOR SELECT USING (bucket_id = 'exam-images');
+DROP POLICY IF EXISTS "Cho phep tai anh de thi" ON storage.objects;
+CREATE POLICY "Cho phep tai anh de thi" ON storage.objects FOR INSERT WITH CHECK (bucket_id = 'exam-images');
+DROP POLICY IF EXISTS "Cho phep cap nhat anh de thi" ON storage.objects;
+CREATE POLICY "Cho phep cap nhat anh de thi" ON storage.objects FOR UPDATE USING (bucket_id = 'exam-images') WITH CHECK (bucket_id = 'exam-images');
+DROP POLICY IF EXISTS "Cho phep xoa anh de thi" ON storage.objects;
+CREATE POLICY "Cho phep xoa anh de thi" ON storage.objects FOR DELETE USING (bucket_id = 'exam-images');
 
 DROP POLICY IF EXISTS "Cho phep doc cai dat" ON public.quiz_settings;
 CREATE POLICY "Cho phep doc cai dat" ON public.quiz_settings FOR SELECT USING (true);

@@ -88,6 +88,16 @@
     .rich-content sup { vertical-align: super; font-size: 0.75em; line-height: 0; }
     .nav-item-active { background: #EEF2FF; color: #4338CA; font-weight: 700; }
     .glass-card { background: rgba(255,255,255,0.92); backdrop-filter: blur(8px); }
+    .question-image-group { display: flex; flex-direction: column; gap: 0.75rem; margin: 0.65rem 0; }
+    .question-image-wrap { display: flex; flex-direction: column; max-width: 100%; }
+    .question-image-wrap.align-left { align-items: flex-start; text-align: left; }
+    .question-image-wrap.align-center { align-items: center; text-align: center; }
+    .question-image-wrap.align-right { align-items: flex-end; text-align: right; }
+    .question-image-frame { position: relative; max-width: 100%; border-radius: 0.75rem; border: 1px solid #E2E8F0; background: #FFFFFF; padding: 0.25rem; cursor: zoom-in; overflow: hidden; transition: box-shadow 0.15s ease, border-color 0.15s ease; }
+    .question-image-frame:hover { border-color: #818CF8; box-shadow: 0 4px 16px rgba(67,56,202,0.12); }
+    .question-image { display: block; max-width: 100%; height: auto; object-fit: contain; border-radius: 0.5rem; margin: 0 auto; }
+    .question-image-zoom-hint { position: absolute; right: 0.45rem; bottom: 0.45rem; background: rgba(15,23,42,0.72); color: #fff; font-size: 10px; font-weight: 700; padding: 0.15rem 0.45rem; border-radius: 999px; pointer-events: none; }
+    .question-image-caption { margin-top: 0.3rem; font-size: 0.72rem; color: #475569; font-style: italic; max-width: 100%; }
   </style>
 </head>
 <body class="min-h-screen flex flex-col">
@@ -456,6 +466,26 @@
     </div>
   </div>
 
+  <!-- Image Zoom / Lightbox Modal -->
+  <div id="modal-image-lightbox" class="hidden fixed inset-0 z-[70] bg-slate-950/90 backdrop-blur-sm flex flex-col" onclick="if(event.target===this) closeImageLightbox()">
+    <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-3 bg-slate-900/90 border-b border-white/10 text-white">
+      <div class="min-w-0 flex-1">
+        <div id="lightboxTitle" class="text-xs sm:text-sm font-bold truncate">Xem hình ảnh phóng to</div>
+        <div id="lightboxCaption" class="text-[11px] text-slate-300 truncate"></div>
+      </div>
+      <div class="flex items-center gap-1.5 flex-shrink-0">
+        <button type="button" onclick="zoomImageLightbox(-0.25)" class="w-9 h-9 rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold text-sm" title="Thu nhỏ"><i class="fa-solid fa-magnifying-glass-minus"></i></button>
+        <span id="lightboxZoomLabel" class="w-12 text-center font-mono text-xs font-bold">100%</span>
+        <button type="button" onclick="zoomImageLightbox(0.25)" class="w-9 h-9 rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold text-sm" title="Phóng to"><i class="fa-solid fa-magnifying-glass-plus"></i></button>
+        <button type="button" onclick="resetImageLightboxZoom()" class="px-2.5 h-9 rounded-lg bg-white/10 hover:bg-white/20 text-white font-bold text-[11px]" title="Đặt lại 100%">1:1</button>
+        <button type="button" onclick="closeImageLightbox()" class="w-9 h-9 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm ml-1" title="Đóng"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+    </div>
+    <div class="flex-1 overflow-auto p-3 sm:p-6 flex items-center justify-center" onclick="if(event.target===this) closeImageLightbox()">
+      <img id="lightboxImg" src="" alt="Hình ảnh phóng to" class="rounded-xl shadow-2xl bg-white transition-transform duration-150 select-none" style="max-width: 100%; max-height: 82vh; width: auto; height: auto; object-fit: contain; transform-origin: center center;">
+    </div>
+  </div>
+
   <!-- Toast -->
   <div id="toast" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-[60] bg-slate-900 text-white px-5 py-2.5 rounded-xl text-xs font-semibold shadow-xl opacity-0 pointer-events-none transition-opacity max-w-[90vw] text-center"></div>
 
@@ -594,7 +624,11 @@ CREATE TABLE IF NOT EXISTS public.quiz_rooms (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, class_name TEXT NOT NULL, quiz_id TEXT NOT NULL, quiz_title TEXT NOT NULL, module_type TEXT DEFAULT 'LESSON', room_code TEXT NOT NULL UNIQUE, duration_minutes INTEGER DEFAULT 20, practice_mode TEXT DEFAULT 'INSTANT', max_attempts INTEGER DEFAULT 0, start_time TIMESTAMPTZ, end_time TIMESTAMPTZ, status TEXT DEFAULT 'OPEN', allow_edit_class BOOLEAN DEFAULT TRUE, notes TEXT, is_active BOOLEAN DEFAULT TRUE, created_at TIMESTAMPTZ DEFAULT NOW(), updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 CREATE TABLE IF NOT EXISTS public.quiz_questions (
-  id BIGINT PRIMARY KEY, part INTEGER DEFAULT 1, type TEXT DEFAULT 'MCQ', level TEXT, module_type TEXT DEFAULT 'LESSON', topic_id TEXT, lesson_id TEXT, quiz_ids JSONB DEFAULT '[]'::jsonb, image_url TEXT, source TEXT, prompt TEXT NOT NULL, options JSONB, correct_index INTEGER, explanation TEXT, statements JSONB, context_title TEXT, context_desc TEXT, is_active BOOLEAN DEFAULT TRUE, created_at TIMESTAMPTZ DEFAULT NOW(), updated_at TIMESTAMPTZ DEFAULT NOW()
+  id BIGINT PRIMARY KEY, part INTEGER DEFAULT 1, type TEXT DEFAULT 'MCQ', level TEXT, module_type TEXT DEFAULT 'LESSON', topic_id TEXT, lesson_id TEXT, quiz_ids JSONB DEFAULT '[]'::jsonb, image_url TEXT, images JSONB DEFAULT '[]'::jsonb, source TEXT, prompt TEXT NOT NULL, options JSONB, correct_index INTEGER, explanation TEXT, statements JSONB, context_title TEXT, context_desc TEXT, is_active BOOLEAN DEFAULT TRUE, created_at TIMESTAMPTZ DEFAULT NOW(), updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+ALTER TABLE public.quiz_questions ADD COLUMN IF NOT EXISTS images JSONB DEFAULT '[]'::jsonb;
+CREATE TABLE IF NOT EXISTS public.question_images (
+  image_id TEXT PRIMARY KEY, exam_id TEXT DEFAULT 'bank', question_id BIGINT, storage_path TEXT, image_url TEXT NOT NULL, file_name TEXT, file_type TEXT, width INTEGER, height INTEGER, position TEXT DEFAULT 'after_question', alt TEXT, caption TEXT, align TEXT DEFAULT 'center', width_pct INTEGER DEFAULT 100, uploaded_at TIMESTAMPTZ DEFAULT NOW()
 );
 CREATE TABLE IF NOT EXISTS public.student_attempts (
   id TEXT PRIMARY KEY, student_name TEXT NOT NULL, class_name TEXT NOT NULL, room_id TEXT, room_code TEXT, quiz_id TEXT, module_type TEXT DEFAULT 'LESSON', participation_type TEXT DEFAULT 'GUEST', score NUMERIC(6,2) NOT NULL, max_score NUMERIC(6,2), normalized_score NUMERIC(4,2), correct_count INTEGER NOT NULL, incorrect_count INTEGER, total_points INTEGER NOT NULL, accuracy_rate NUMERIC(5,2) NOT NULL, duration_seconds INTEGER NOT NULL, completion_status TEXT DEFAULT 'COMPLETED', started_at BIGINT, submitted_at BIGINT NOT NULL, practice_mode TEXT DEFAULT 'INSTANT', session_data JSONB, created_at TIMESTAMPTZ DEFAULT NOW()
@@ -603,7 +637,46 @@ CREATE TABLE IF NOT EXISTS public.student_answers (
   id TEXT PRIMARY KEY, attempt_id TEXT NOT NULL, question_id BIGINT NOT NULL, question_type TEXT NOT NULL, answer_data JSONB, score_earned NUMERIC(4,2) DEFAULT 0, max_score NUMERIC(4,2) DEFAULT 0, is_correct BOOLEAN DEFAULT FALSE, created_at TIMESTAMPTZ DEFAULT NOW()
 );
 GRANT USAGE ON SCHEMA public TO anon, authenticated;
-GRANT ALL ON TABLE public.study_categories, public.study_topics, public.lessons, public.quiz_folders, public.quizzes, public.quiz_rooms, public.quiz_questions, public.student_attempts, public.student_answers TO anon, authenticated;
+GRANT ALL ON TABLE public.study_categories, public.study_topics, public.lessons, public.quiz_folders, public.quizzes, public.quiz_rooms, public.quiz_questions, public.question_images, public.student_attempts, public.student_answers TO anon, authenticated;
+NOTIFY pgrst, 'reload schema';`;
+
+    const IMAGES_FIX_SQL = `ALTER TABLE public.quiz_questions ADD COLUMN IF NOT EXISTS images JSONB DEFAULT '[]'::jsonb;
+CREATE TABLE IF NOT EXISTS public.question_images (
+  image_id TEXT PRIMARY KEY,
+  exam_id TEXT DEFAULT 'bank',
+  question_id BIGINT,
+  storage_path TEXT,
+  image_url TEXT NOT NULL,
+  file_name TEXT,
+  file_type TEXT,
+  width INTEGER,
+  height INTEGER,
+  position TEXT DEFAULT 'after_question',
+  alt TEXT,
+  caption TEXT,
+  align TEXT DEFAULT 'center',
+  width_pct INTEGER DEFAULT 100,
+  uploaded_at TIMESTAMPTZ DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_question_images_qid ON public.question_images (question_id);
+GRANT USAGE ON SCHEMA public TO anon, authenticated;
+GRANT ALL ON TABLE public.quiz_questions, public.question_images TO anon, authenticated;
+ALTER TABLE public.question_images ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Cho phep doc anh cau hoi" ON public.question_images;
+CREATE POLICY "Cho phep doc anh cau hoi" ON public.question_images FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Cho phep quan ly anh cau hoi" ON public.question_images;
+CREATE POLICY "Cho phep quan ly anh cau hoi" ON public.question_images FOR ALL USING (true) WITH CHECK (true);
+INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+VALUES ('exam-images', 'exam-images', true, 10485760, ARRAY['image/png','image/jpeg','image/webp','image/gif'])
+ON CONFLICT (id) DO NOTHING;
+DROP POLICY IF EXISTS "Cho phep xem anh de thi" ON storage.objects;
+CREATE POLICY "Cho phep xem anh de thi" ON storage.objects FOR SELECT USING (bucket_id = 'exam-images');
+DROP POLICY IF EXISTS "Cho phep tai anh de thi" ON storage.objects;
+CREATE POLICY "Cho phep tai anh de thi" ON storage.objects FOR INSERT WITH CHECK (bucket_id = 'exam-images');
+DROP POLICY IF EXISTS "Cho phep cap nhat anh de thi" ON storage.objects;
+CREATE POLICY "Cho phep cap nhat anh de thi" ON storage.objects FOR UPDATE USING (bucket_id = 'exam-images') WITH CHECK (bucket_id = 'exam-images');
+DROP POLICY IF EXISTS "Cho phep xoa anh de thi" ON storage.objects;
+CREATE POLICY "Cho phep xoa anh de thi" ON storage.objects FOR DELETE USING (bucket_id = 'exam-images');
 NOTIFY pgrst, 'reload schema';`;
 
     const QUIZZES_FIX_SQL = `CREATE TABLE IF NOT EXISTS public.quiz_folders (
@@ -765,6 +838,250 @@ NOTIFY pgrst, 'reload schema';`;
       stripOption: stripOptionPrefixForDisplay,
       stripStatement: stripStatementPrefixForDisplay
     };
+
+    // ================= QUESTION IMAGES & LIGHTBOX MODULE =================
+    const IMAGE_POSITIONS = [
+      { value: 'before_question', label: 'Trước câu hỏi' },
+      { value: 'between_content', label: 'Giữa nội dung' },
+      { value: 'after_question', label: 'Sau câu hỏi (mặc định)' },
+      { value: 'before_options', label: 'Trước đáp án' },
+      { value: 'after_options', label: 'Sau đáp án' }
+    ];
+    const IMAGE_MAX_RAW_BYTES = 10 * 1024 * 1024; // 10 MB
+    const _loadedScripts = new Map();
+
+    function loadScriptOnce(url) {
+      if (_loadedScripts.has(url)) return _loadedScripts.get(url);
+      const p = new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = url;
+        s.async = true;
+        s.onload = () => resolve();
+        s.onerror = () => { _loadedScripts.delete(url); reject(new Error(`Không tải được thư viện: ${url}`)); };
+        document.head.appendChild(s);
+      });
+      _loadedScripts.set(url, p);
+      return p;
+    }
+
+    const QuestionImages = {
+      makeId(prefix = 'IMG') {
+        return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
+      },
+      normalize(q) {
+        const out = [];
+        const rawList = Array.isArray(q?.images) ? q.images : [];
+        rawList.forEach((im, idx) => {
+          if (!im || !im.url) return;
+          const pos = IMAGE_POSITIONS.some(p => p.value === im.position) ? im.position : 'after_question';
+          const align = ['left', 'center', 'right'].includes(im.align) ? im.align : 'center';
+          const widthPct = Math.max(25, Math.min(100, Number(im.widthPct || im.width_pct) || 100));
+          out.push({
+            imageId: im.imageId || im.image_id || `IMG-${q?.id || 'Q'}-${idx + 1}`,
+            url: String(im.url),
+            storagePath: im.storagePath || im.storage_path || '',
+            position: pos,
+            alt: String(im.alt || 'Hình minh họa câu hỏi'),
+            caption: String(im.caption || ''),
+            align,
+            widthPct,
+            fileName: String(im.fileName || im.file_name || ''),
+            fileType: String(im.fileType || im.file_type || 'image/png'),
+            width: Number(im.width) || 0,
+            height: Number(im.height) || 0,
+            uploadedAt: im.uploadedAt || im.uploaded_at || '',
+            _pendingUpload: Boolean(im._pendingUpload)
+          });
+        });
+        const legacy = String(q?.imageUrl || q?.image_url || '').trim();
+        if (legacy && !out.some(im => im.url === legacy)) {
+          out.unshift({
+            imageId: `IMG-LEGACY-${q?.id || 'Q'}`,
+            url: legacy,
+            storagePath: '',
+            position: 'after_question',
+            alt: 'Hình minh họa câu hỏi',
+            caption: '',
+            align: 'center',
+            widthPct: 100,
+            fileName: '',
+            fileType: '',
+            width: 0,
+            height: 0,
+            uploadedAt: '',
+            _pendingUpload: false
+          });
+        }
+        return out;
+      },
+      isSafeUrl(url) {
+        const s = String(url || '').trim();
+        return /^(?:https?:\/\/|\/|\.\/|\.\.\/|data:image\/(?:png|jpeg|jpg|webp|gif);base64,)/i.test(s);
+      },
+      renderBlock(images, position, extraClass = '') {
+        const matched = (images || []).filter(im => (im.position || 'after_question') === position && im.url && this.isSafeUrl(im.url));
+        if (!matched.length) return '';
+        return `<div class="question-image-group ${extraClass}">${matched.map(im => {
+          const alignCls = im.align === 'left' ? 'align-left' : im.align === 'right' ? 'align-right' : 'align-center';
+          const wp = Math.max(25, Math.min(100, Number(im.widthPct) || 100));
+          const safeUrl = escapeHtml(im.url);
+          const safeAlt = escapeHtml(im.alt || 'Hình minh họa câu hỏi');
+          const safeCap = escapeHtml(im.caption || '');
+          return `<figure class="question-image-wrap ${alignCls}">
+            <div class="question-image-frame" style="width:${wp}%;max-width:100%;" data-lb-alt="${safeAlt}" data-lb-caption="${safeCap}" onclick="openImageLightboxFromEl(this)" title="Nhấn để phóng to hình ảnh">
+              <img src="${safeUrl}" alt="${safeAlt}" loading="lazy" class="question-image" onerror="this.style.display='none';this.nextElementSibling.classList.remove('hidden');">
+              <div class="hidden p-4 text-center text-xs text-rose-700 bg-rose-50 rounded-lg border border-rose-200"><i class="fa-solid fa-triangle-exclamation mr-1"></i>Không tải được hình ảnh (${safeAlt}). Vui lòng kiểm tra quyền truy cập hoặc đường dẫn ảnh.</div>
+              <span class="question-image-zoom-hint"><i class="fa-solid fa-expand mr-1"></i>Phóng to</span>
+            </div>
+            ${im.caption ? `<figcaption class="question-image-caption">${safeCap}</figcaption>` : ''}
+            ${im._pendingUpload ? `<span class="mt-1 px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">Chưa tải lên Cloud Storage</span>` : ''}
+          </figure>`;
+        }).join('')}</div>`;
+      },
+      renderPromptWithBetween(rawPrompt, images) {
+        const between = (images || []).filter(im => im.position === 'between_content');
+        if (!between.length) return renderRichText(rawPrompt);
+        const normalized = String(rawPrompt || '').replace(/\r\n?/g, '\n');
+        const lines = normalized.split('\n');
+        if (lines.length >= 2) {
+          const splitAt = Math.ceil(lines.length / 2);
+          return renderRichText(lines.slice(0, splitAt).join('\n')) + this.renderBlock(images, 'between_content') + renderRichText(lines.slice(splitAt).join('\n'));
+        }
+        return renderRichText(rawPrompt) + this.renderBlock(images, 'between_content');
+      },
+      dataUrlToBlob(dataUrl) {
+        const parts = String(dataUrl).split(',');
+        const mimeMatch = (parts[0] || '').match(/data:([^;]+);base64/i);
+        const mime = mimeMatch ? mimeMatch[1] : 'image/png';
+        const bin = atob(parts[1] || '');
+        const arr = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+        return new Blob([arr], { type: mime });
+      },
+      extFromMime(mime, fileName = '') {
+        const m = String(mime || '').toLowerCase();
+        if (m.includes('png')) return 'png';
+        if (m.includes('webp')) return 'webp';
+        if (m.includes('gif')) return 'gif';
+        if (m.includes('jpeg') || m.includes('jpg')) return 'jpg';
+        const ext = String(fileName).split('.').pop()?.toLowerCase();
+        if (['png', 'jpg', 'jpeg', 'webp', 'gif'].includes(ext)) return ext === 'jpeg' ? 'jpg' : ext;
+        return 'png';
+      },
+      async measureAndPrepareImage(inputBlobOrFile, fileName = 'image.png', maxDim = 1600, quality = 0.85) {
+        if (!inputBlobOrFile) throw new Error('Tệp hình ảnh trống.');
+        if (inputBlobOrFile.size > IMAGE_MAX_RAW_BYTES) {
+          throw new Error(`Tệp "${fileName}" vượt quá giới hạn 10 MB (${(inputBlobOrFile.size / 1024 / 1024).toFixed(1)} MB).`);
+        }
+        const origType = inputBlobOrFile.type || 'image/png';
+        if (!/^image\/(png|jpeg|jpg|webp|gif)$/i.test(origType)) {
+          throw new Error(`Định dạng ảnh "${origType}" chưa được trình duyệt hỗ trợ trực tiếp. Vui lòng dùng PNG, JPG, JPEG hoặc WEBP.`);
+        }
+        const dataUrl = await new Promise((resolve, reject) => {
+          const r = new FileReader();
+          r.onload = () => resolve(String(r.result || ''));
+          r.onerror = () => reject(new Error(`Không đọc được dữ liệu ảnh "${fileName}".`));
+          r.readAsDataURL(inputBlobOrFile);
+        });
+        const imgEl = await new Promise((resolve, reject) => {
+          const el = new Image();
+          el.onload = () => resolve(el);
+          el.onerror = () => reject(new Error(`Hình ảnh "${fileName}" bị lỗi hoặc không hợp lệ.`));
+          el.src = dataUrl;
+        });
+        let width = imgEl.naturalWidth || 0;
+        let height = imgEl.naturalHeight || 0;
+        let finalDataUrl = dataUrl;
+        let finalType = origType;
+        // Resize smoothly if oversized, preserving exact aspect ratio (never distort/crop)
+        if ((width > maxDim || height > maxDim || inputBlobOrFile.size > 1.2 * 1024 * 1024) && origType !== 'image/gif') {
+          const scale = Math.min(1, maxDim / Math.max(width, height, 1));
+          const tw = Math.max(1, Math.round(width * scale));
+          const th = Math.max(1, Math.round(height * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = tw;
+          canvas.height = th;
+          const ctx = canvas.getContext('2d');
+          ctx.fillStyle = '#FFFFFF';
+          if (origType === 'image/jpeg' || origType === 'image/jpg') ctx.fillRect(0, 0, tw, th);
+          ctx.drawImage(imgEl, 0, 0, tw, th);
+          const targetType = origType === 'image/png' && inputBlobOrFile.size <= 2 * 1024 * 1024 ? 'image/png' : (origType === 'image/webp' ? 'image/webp' : 'image/jpeg');
+          finalDataUrl = canvas.toDataURL(targetType, quality);
+          finalType = targetType;
+          width = tw;
+          height = th;
+        }
+        return {
+          imageId: this.makeId('IMG'),
+          url: finalDataUrl,
+          blob: this.dataUrlToBlob(finalDataUrl),
+          fileName: fileName || `image.${this.extFromMime(finalType)}`,
+          fileType: finalType,
+          width,
+          height,
+          position: 'after_question',
+          alt: String(fileName || 'Hình minh họa câu hỏi').replace(/\.[^.]+$/, ''),
+          caption: '',
+          align: 'center',
+          widthPct: 100,
+          storagePath: '',
+          uploadedAt: new Date().toISOString(),
+          _pendingUpload: true
+        };
+      }
+    };
+
+    let _lightboxScale = 1;
+    function openImageLightbox(url, alt = 'Hình minh họa', caption = '') {
+      if (!url) return;
+      const modal = document.getElementById('modal-image-lightbox');
+      const img = document.getElementById('lightboxImg');
+      if (!modal || !img) return;
+      _lightboxScale = 1;
+      img.src = url;
+      img.alt = alt || 'Hình minh họa';
+      img.style.transform = 'scale(1)';
+      document.getElementById('lightboxTitle').textContent = alt || 'Xem hình ảnh phóng to';
+      document.getElementById('lightboxCaption').textContent = caption || '';
+      document.getElementById('lightboxZoomLabel').textContent = '100%';
+      modal.classList.remove('hidden');
+      document.body.style.overflow = 'hidden';
+    }
+    function openImageLightboxFromEl(el) {
+      if (!el) return;
+      const img = el.tagName === 'IMG' ? el : el.querySelector('img');
+      if (!img) return;
+      const url = img.getAttribute('src') || '';
+      if (!url) return;
+      const alt = el.getAttribute('data-lb-alt') || img.getAttribute('alt') || 'Hình minh họa';
+      const caption = el.getAttribute('data-lb-caption') || '';
+      openImageLightbox(url, alt, caption);
+    }
+    function closeImageLightbox() {
+      const modal = document.getElementById('modal-image-lightbox');
+      if (!modal) return;
+      modal.classList.add('hidden');
+      document.body.style.overflow = '';
+    }
+    function zoomImageLightbox(delta) {
+      _lightboxScale = Math.max(0.5, Math.min(4, Math.round((_lightboxScale + delta) * 100) / 100));
+      const img = document.getElementById('lightboxImg');
+      if (img) {
+        img.style.transform = `scale(${_lightboxScale})`;
+        img.style.maxHeight = _lightboxScale > 1 ? 'none' : '82vh';
+      }
+      const lbl = document.getElementById('lightboxZoomLabel');
+      if (lbl) lbl.textContent = `${Math.round(_lightboxScale * 100)}%`;
+    }
+    function resetImageLightboxZoom() {
+      _lightboxScale = 1;
+      zoomImageLightbox(0);
+    }
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && !document.getElementById('modal-image-lightbox')?.classList.contains('hidden')) {
+        closeImageLightbox();
+      }
+    });
 
     // ================= OFFICIAL THPT 2025 GRADING ENGINE =================
     function gradeQuizAttempt(questions, selectedOptions = {}, trueFalseAnswers = {}) {
@@ -1084,18 +1401,170 @@ NOTIFY pgrst, 'reload schema';`;
         if (!this.client || !this.online) return Store.getQuestions();
         try {
           const { data, error } = await this.client.from('quiz_questions').select('*').eq('is_active', true).order('id', { ascending: true });
-          if (!error && Array.isArray(data) && data.length > 0) {
-            const mapped = data.map(q => ({
-              id: Number(q.id), part: q.part || 1, type: q.type || 'MCQ', level: q.level || 'Nhận biết',
-              moduleType: q.module_type || 'LESSON', lessonId: q.lesson_id || 'bai-7-html', topicId: q.topic_id || 'topic-f',
-              imageUrl: q.image_url || '', prompt: q.prompt, options: q.options || [], correctIndex: q.correct_index,
-              explanation: q.explanation || '', statements: q.statements || [], contextTitle: q.context_title || '', contextDesc: q.context_desc || ''
-            }));
+          if (error) {
+            this.lastQuestionError = `Không đọc được bảng quiz_questions: ${this.formatQuizError(error)}`;
+            return Store.getQuestions();
+          }
+          if (Array.isArray(data) && data.length > 0) {
+            const localMap = new Map(Store.getQuestions().map(x => [Number(x.id), x]));
+            const mapped = data.map(q => {
+              const prev = localMap.get(Number(q.id));
+              const hasImagesCol = Object.prototype.hasOwnProperty.call(q, 'images');
+              const images = hasImagesCol
+                ? (Array.isArray(q.images) ? q.images : [])
+                : (Array.isArray(prev?.images) ? prev.images : []);
+              return {
+                id: Number(q.id), part: q.part || 1, type: q.type || 'MCQ', level: q.level || 'Nhận biết',
+                moduleType: q.module_type || 'LESSON', lessonId: q.lesson_id || 'bai-7-html', topicId: q.topic_id || 'topic-f',
+                imageUrl: q.image_url || '',
+                images,
+                prompt: q.prompt, options: q.options || [], correctIndex: q.correct_index,
+                explanation: q.explanation || '', statements: q.statements || [], contextTitle: q.context_title || '', contextDesc: q.context_desc || ''
+              };
+            });
             Store.saveQuestions(mapped);
+            this.lastQuestionError = '';
             return mapped;
           }
-        } catch (e) {}
+        } catch (e) {
+          this.lastQuestionError = e.message;
+        }
         return Store.getQuestions();
+      },
+
+      STORAGE_BUCKET: 'exam-images',
+      lastImageError: '',
+      lastQuestionError: '',
+      imageGallery: [],
+
+      async pullQuestionImages() {
+        if (!this.client || !this.online) return this.imageGallery;
+        try {
+          const { data, error } = await this.client.from('question_images').select('*').order('uploaded_at', { ascending: false }).limit(80);
+          if (!error && Array.isArray(data)) {
+            this.imageGallery = data.map(r => ({
+              imageId: r.image_id,
+              examId: r.exam_id || 'bank',
+              questionId: r.question_id,
+              storagePath: r.storage_path || '',
+              url: r.image_url,
+              fileName: r.file_name || '',
+              fileType: r.file_type || 'image/png',
+              width: Number(r.width) || 0,
+              height: Number(r.height) || 0,
+              position: r.position || 'after_question',
+              alt: r.alt || 'Hình minh họa câu hỏi',
+              caption: r.caption || '',
+              align: r.align || 'center',
+              widthPct: Number(r.width_pct) || 100,
+              uploadedAt: r.uploaded_at || ''
+            }));
+          }
+        } catch (e) {}
+        return this.imageGallery;
+      },
+
+      async uploadQuestionImage(imgMeta, examId = 'bank', questionId = 'temp') {
+        if (!imgMeta) return { ok: false, error: 'Thiếu dữ liệu hình ảnh.' };
+        // Already uploaded to durable HTTP URL (non-data URL)
+        if (!imgMeta.blob && imgMeta.url && /^https?:\/\//i.test(imgMeta.url) && !imgMeta._pendingUpload) {
+          return { ok: true, image: { ...imgMeta, _pendingUpload: false } };
+        }
+        if (!this.client || !this.online) {
+          const msg = 'Chưa kết nối Supabase Cloud để tải ảnh lên Storage.';
+          this.lastImageError = msg;
+          return { ok: false, error: msg, image: { ...imgMeta, _pendingUpload: true } };
+        }
+        const blob = imgMeta.blob || (String(imgMeta.url || '').startsWith('data:image/') ? QuestionImages.dataUrlToBlob(imgMeta.url) : null);
+        if (!blob) {
+          return { ok: false, error: 'Không tạo được dữ liệu nhị phân của hình ảnh.', image: imgMeta };
+        }
+        if (blob.size > IMAGE_MAX_RAW_BYTES) {
+          const msg = `Hình ảnh quá lớn (${(blob.size / 1024 / 1024).toFixed(1)} MB > 10 MB).`;
+          this.lastImageError = msg;
+          return { ok: false, error: msg, image: imgMeta };
+        }
+        const safeExam = String(examId || 'bank').replace(/[^a-zA-Z0-9_-]/g, '_');
+        const safeQ = String(questionId || 'temp').replace(/[^a-zA-Z0-9_-]/g, '_');
+        const imageId = imgMeta.imageId || QuestionImages.makeId('IMG');
+        const ext = QuestionImages.extFromMime(blob.type || imgMeta.fileType, imgMeta.fileName);
+        const storagePath = `${safeExam}/${safeQ}/${imageId}.${ext}`;
+
+        try {
+          const { error: upErr } = await this.client.storage.from(this.STORAGE_BUCKET).upload(storagePath, blob, {
+            contentType: blob.type || imgMeta.fileType || 'image/png',
+            upsert: true
+          });
+          if (upErr) {
+            const msg = this.formatQuizError(upErr);
+            this.lastImageError = `Tải ảnh lên Supabase Storage (${this.STORAGE_BUCKET}) thất bại: ${msg}`;
+            return { ok: false, error: this.lastImageError, isBucketError: /bucket|not found|policy|row-level|permission/i.test(msg), image: { ...imgMeta, _pendingUpload: true } };
+          }
+          const { data: pubData } = this.client.storage.from(this.STORAGE_BUCKET).getPublicUrl(storagePath);
+          const publicUrl = pubData?.publicUrl || '';
+          if (!publicUrl) {
+            this.lastImageError = 'Supabase Storage không trả về đường dẫn ảnh.';
+            return { ok: false, error: this.lastImageError, image: { ...imgMeta, _pendingUpload: true } };
+          }
+          const saved = {
+            imageId,
+            url: publicUrl,
+            storagePath,
+            position: imgMeta.position || 'after_question',
+            alt: imgMeta.alt || 'Hình minh họa câu hỏi',
+            caption: imgMeta.caption || '',
+            align: imgMeta.align || 'center',
+            widthPct: Math.max(25, Math.min(100, Number(imgMeta.widthPct) || 100)),
+            fileName: imgMeta.fileName || `${imageId}.${ext}`,
+            fileType: blob.type || imgMeta.fileType || 'image/png',
+            width: Number(imgMeta.width) || 0,
+            height: Number(imgMeta.height) || 0,
+            uploadedAt: new Date().toISOString(),
+            _pendingUpload: false
+          };
+          // Best-effort metadata row in public.question_images
+          try {
+            await this.client.from('question_images').upsert({
+              image_id: saved.imageId,
+              exam_id: safeExam,
+              question_id: Number.isFinite(Number(questionId)) ? Number(questionId) : null,
+              storage_path: saved.storagePath,
+              image_url: saved.url,
+              file_name: saved.fileName,
+              file_type: saved.fileType,
+              width: saved.width,
+              height: saved.height,
+              position: saved.position,
+              alt: saved.alt,
+              caption: saved.caption,
+              align: saved.align,
+              width_pct: saved.widthPct,
+              uploaded_at: saved.uploadedAt
+            }, { onConflict: 'image_id' });
+          } catch (metaErr) {
+            console.warn('[Quiz Smart] question_images metadata upsert warning:', metaErr);
+          }
+          this.lastImageError = '';
+          return { ok: true, image: saved };
+        } catch (e) {
+          const msg = e.message || String(e);
+          this.lastImageError = msg;
+          return { ok: false, error: msg, image: { ...imgMeta, _pendingUpload: true } };
+        }
+      },
+
+      async deleteQuestionImageRecord(img) {
+        if (!this.client || !this.online || !img) return;
+        try {
+          if (img.storagePath) {
+            await this.client.storage.from(this.STORAGE_BUCKET).remove([img.storagePath]);
+          }
+          if (img.imageId) {
+            await this.client.from('question_images').delete().eq('image_id', img.imageId);
+          }
+        } catch (e) {
+          console.warn('[Quiz Smart] deleteQuestionImageRecord warning:', e);
+        }
       },
 
       extractMissingColumn(error) {
@@ -1527,21 +1996,56 @@ NOTIFY pgrst, 'reload schema';`;
       },
 
       async saveQuestion(q) {
-        if (!this.client || !this.online) return;
+        if (!this.client || !this.online) return { ok: false, error: 'Chưa kết nối Supabase Cloud' };
         try {
+          const cleanImages = (Array.isArray(q.images) ? q.images : []).map(im => {
+            const { blob, ...rest } = im || {};
+            return rest;
+          });
+          const primaryImgUrl = q.imageUrl || (cleanImages[0]?.url && /^https?:\/\//i.test(cleanImages[0].url) ? cleanImages[0].url : null);
           const payload = {
             id: q.id, part: q.part || 1, type: q.type || 'MCQ', level: q.level || '',
             module_type: q.moduleType || 'LESSON', lesson_id: q.lessonId || null, topic_id: q.topicId || null,
-            image_url: q.imageUrl || null, prompt: q.prompt, options: q.options || [],
+            image_url: primaryImgUrl || null,
+            images: cleanImages,
+            prompt: q.prompt, options: q.options || [],
             correct_index: q.correctIndex ?? null, explanation: q.explanation || '',
             statements: q.statements || [], context_title: q.contextTitle || null,
             context_desc: q.contextDesc || null, is_active: true
           };
-          await this.client.from('quiz_questions').upsert(payload);
-        } catch (e) {}
+          let lastErr = null;
+          const missingCols = [];
+          for (let attempt = 0; attempt < 6; attempt++) {
+            const { error } = await this.client.from('quiz_questions').upsert(payload, { onConflict: 'id' });
+            if (!error) { lastErr = null; break; }
+            lastErr = error;
+            const col = this.extractMissingColumn(error);
+            if (col && col !== 'id' && col !== 'prompt' && Object.prototype.hasOwnProperty.call(payload, col)) {
+              missingCols.push(col);
+              delete payload[col];
+              continue;
+            }
+            break;
+          }
+          if (lastErr) {
+            this.lastQuestionError = this.formatQuizError(lastErr);
+            return { ok: false, error: this.lastQuestionError, missingCols };
+          }
+          this.lastQuestionError = '';
+          return { ok: true, missingCols };
+        } catch (e) {
+          this.lastQuestionError = e.message || String(e);
+          return { ok: false, error: this.lastQuestionError, missingCols: [] };
+        }
       },
 
       async deleteQuestion(id) {
+        const existing = Store.getQuestions().find(x => x.id === id);
+        if (existing && Array.isArray(existing.images)) {
+          for (const im of existing.images) {
+            if (im?.storagePath) await this.deleteQuestionImageRecord(im);
+          }
+        }
         if (!this.client || !this.online) return;
         try { await this.client.from('quiz_questions').delete().eq('id', id); } catch (e) {}
       },
@@ -1943,20 +2447,34 @@ NOTIFY pgrst, 'reload schema';`;
           </button>`;
         }).join('');
 
+        const qImgs = QuestionImages.normalize(q);
+        const beforeQImgs = QuestionImages.renderBlock(qImgs, 'before_question');
+        const afterQImgs = QuestionImages.renderBlock(qImgs, 'after_question');
+        const beforeOptImgs = QuestionImages.renderBlock(qImgs, 'before_options');
+        const afterOptImgs = QuestionImages.renderBlock(qImgs, 'after_options');
+
         card.innerHTML = `
           <div class="flex items-center justify-between gap-2">
             <span class="px-3 py-1 rounded-lg bg-indigo-50 text-brand-700 text-xs font-bold">TRẮC NGHIỆM 4 LỰA CHỌN (0.25đ)</span>
             <span class="text-xs font-semibold text-slate-400">${escapeHtml(q.level || '')}</span>
           </div>
-          <div class="text-base sm:text-lg font-bold text-slate-900 rich-content">Câu ${s.currentIndex + 1}: ${renderRichText(q.prompt)}</div>
-          ${q.imageUrl ? `<img src="${escapeHtml(q.imageUrl)}" alt="Hình minh họa" class="max-h-72 rounded-xl border border-slate-200 mx-auto">` : ''}
+          ${beforeQImgs}
+          <div class="text-base sm:text-lg font-bold text-slate-900 rich-content">Câu ${s.currentIndex + 1}: ${QuestionImages.renderPromptWithBetween(q.prompt, qImgs)}</div>
+          ${afterQImgs}
+          ${beforeOptImgs}
           <div class="grid gap-3">${optsHtml}</div>
+          ${afterOptImgs}
           ${checked ? `<div class="p-4 rounded-2xl border ${origChosen === q.correctIndex ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-rose-50 border-rose-200 text-rose-900'} space-y-1">
             <div class="font-extrabold text-sm">${origChosen === q.correctIndex ? 'Chính xác!' : 'Chưa chính xác!'}</div>
             <div class="text-xs rich-content">${renderRichText(q.explanation || '')}</div>
           </div>` : ''}`;
       } else {
         const tfMap = s.trueFalseAnswers[q.id] || {};
+        const qImgs = QuestionImages.normalize(q);
+        const beforeQImgs = QuestionImages.renderBlock(qImgs, 'before_question');
+        const afterQImgs = QuestionImages.renderBlock(qImgs, 'after_question');
+        const beforeOptImgs = QuestionImages.renderBlock(qImgs, 'before_options');
+        const afterOptImgs = QuestionImages.renderBlock(qImgs, 'after_options');
         const stHtml = (q.statements || []).map(st => {
           const val = tfMap[st.key];
           return `<div class="p-4 rounded-2xl border border-slate-200 bg-slate-50/40 space-y-2.5">
@@ -1982,8 +2500,12 @@ NOTIFY pgrst, 'reload schema';`;
             <div class="font-extrabold text-sm text-brand-700 rich-content">${renderRichText(q.contextTitle || '')}</div>
             <div class="text-xs text-slate-700 rich-content">${renderRichText(q.contextDesc || '')}</div>
           </div>` : ''}
-          <div class="text-sm sm:text-base font-bold text-slate-900 rich-content">${renderRichText(q.prompt)}</div>
+          ${beforeQImgs}
+          <div class="text-sm sm:text-base font-bold text-slate-900 rich-content">${QuestionImages.renderPromptWithBetween(q.prompt, qImgs)}</div>
+          ${afterQImgs}
+          ${beforeOptImgs}
           <div class="space-y-3">${stHtml}</div>
+          ${afterOptImgs}
           ${s.practiceMode === 'INSTANT' && !checked ? `<button type="button" onclick="checkTf(${q.id})" class="w-full py-3 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold text-xs">Kiểm tra 4 ý này</button>` : ''}`;
       }
     }
@@ -2140,14 +2662,18 @@ NOTIFY pgrst, 'reload schema';`;
             </div>`;
           }).join('')}</div>`;
         }
+        const qImgs = QuestionImages.normalize(q);
         return `<div class="p-4 rounded-2xl border ${ok ? 'border-emerald-200 bg-emerald-50/40' : 'border-rose-200 bg-rose-50/40'} space-y-2.5">
           <div class="flex items-center justify-between text-xs font-bold">
             <span class="${ok ? 'text-emerald-700' : 'text-rose-700'}">${ok ? '✓ ĐÚNG' : '✗ CHƯA ĐÚNG'} • Câu ${i + 1} (${q.type === 'MCQ' ? 'MCQ' : 'Đ/S'})</span>
             <span class="px-2 py-0.5 rounded bg-white border">${res ? res.earned : 0} / ${res ? res.max : 0} đ</span>
           </div>
-          <div class="text-sm font-bold text-slate-900 rich-content">${renderRichText(q.prompt)}</div>
-          ${q.imageUrl ? `<img src="${escapeHtml(q.imageUrl)}" alt="Hình minh họa" class="max-h-56 rounded-xl border border-slate-200">` : ''}
+          ${QuestionImages.renderBlock(qImgs, 'before_question')}
+          <div class="text-sm font-bold text-slate-900 rich-content">${QuestionImages.renderPromptWithBetween(q.prompt, qImgs)}</div>
+          ${QuestionImages.renderBlock(qImgs, 'after_question')}
+          ${QuestionImages.renderBlock(qImgs, 'before_options')}
           ${detailHtml}
+          ${QuestionImages.renderBlock(qImgs, 'after_options')}
           ${q.explanation ? `<div class="text-xs text-slate-600 rich-content bg-white/70 p-2.5 rounded-lg border border-slate-100">💡 ${renderRichText(q.explanation)}</div>` : ''}
         </div>`;
       }).join('');
@@ -2248,15 +2774,19 @@ NOTIFY pgrst, 'reload schema';`;
       const lessons = Store.getLessons();
       el.innerHTML = `
         <div class="bg-white rounded-2xl border border-slate-200 p-5 flex flex-wrap items-center justify-between gap-3">
-          <div><h2 class="text-xl font-extrabold text-slate-900">Ngân Hàng Câu Hỏi Tập Trung (${all.length})</h2><p class="text-xs text-slate-500">Dùng chung cho cả 4 phân hệ • Hỗ trợ HTML an toàn (DOMPurify), ảnh, Excel/CSV/JSON</p></div>
+          <div><h2 class="text-xl font-extrabold text-slate-900">Ngân Hàng Câu Hỏi Tập Trung (${all.length})</h2><p class="text-xs text-slate-500">Dùng chung cho cả 4 phân hệ • Hỗ trợ mã HTML an toàn, hình ảnh đề thi (Supabase Storage), Word/PDF/OCR/Excel</p></div>
           <div class="flex flex-wrap gap-2">
-            <button type="button" onclick="openParserForBank()" class="px-3.5 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white font-bold text-xs shadow-sm"><i class="fa-solid fa-wand-magic-sparkles mr-1"></i>Question Parser (Word/Excel/Text)</button>
+            <button type="button" onclick="openParserForBank()" class="px-3.5 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white font-bold text-xs shadow-sm"><i class="fa-solid fa-wand-magic-sparkles mr-1"></i>Nhập đề (Word/PDF/Ảnh)</button>
             <button type="button" onclick="openQuestionModal()" class="px-3.5 py-2 rounded-xl bg-brand-600 text-white font-bold text-xs"><i class="fa-solid fa-plus mr-1"></i>Thêm câu hỏi</button>
             <label class="px-3.5 py-2 rounded-xl bg-indigo-50 text-brand-700 border border-indigo-200 font-bold text-xs cursor-pointer"><i class="fa-solid fa-file-import mr-1"></i>Nhập JSON/CSV<input type="file" accept=".xlsx,.csv,.json" class="hidden" onchange="handleImportQuestions(event)"></label>
             <button type="button" onclick="exportQuestionsExcel()" class="px-3.5 py-2 rounded-xl bg-emerald-600 text-white font-bold text-xs"><i class="fa-solid fa-file-excel mr-1"></i>Xuất Excel</button>
             <button type="button" onclick="exportQuestionsJson()" class="px-3.5 py-2 rounded-xl bg-slate-100 text-slate-700 font-bold text-xs"><i class="fa-solid fa-code mr-1"></i>JSON</button>
           </div>
         </div>
+        ${(Cloud.lastImageError || Cloud.lastQuestionError) ? `<div class="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex flex-wrap items-center justify-between gap-2">
+          <div><strong><i class="fa-solid fa-triangle-exclamation mr-1"></i>Lưu ý Supabase Storage / câu hỏi:</strong> ${escapeHtml([Cloud.lastQuestionError, Cloud.lastImageError].filter(Boolean).join(' • '))}</div>
+          <button type="button" onclick="copyText(IMAGES_FIX_SQL,'Đã sao chép SQL cấu hình cột images, bảng question_images và bucket exam-images! Dán vào Supabase SQL Editor và bấm Run.')" class="px-3 py-1.5 rounded-lg bg-slate-900 text-white font-bold">Copy SQL cấu hình ảnh &amp; Storage</button>
+        </div>` : ''}
         <div class="bg-white rounded-2xl border border-slate-200 p-4 grid grid-cols-1 sm:grid-cols-4 gap-2.5 text-xs">
           <input value="${escapeHtml(f.text)}" oninput="State.qFilter.text=this.value;renderTQuestions(document.getElementById('teacherPanelContent'))" placeholder="Tìm nội dung câu hỏi..." class="px-3 py-2 rounded-xl border border-slate-200">
           <select onchange="State.qFilter.type=this.value;renderTQuestions(document.getElementById('teacherPanelContent'))" class="px-3 py-2 rounded-xl border border-slate-200 bg-white">
@@ -2270,12 +2800,15 @@ NOTIFY pgrst, 'reload schema';`;
           </select>
         </div>
         <div class="space-y-3">
-          ${filtered.map(q => `<div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-2">
+          ${filtered.map(q => {
+            const qImgs = QuestionImages.normalize(q);
+            return `<div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-2">
             <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div class="flex items-center gap-2">
+              <div class="flex items-center gap-2 flex-wrap">
                 <span class="font-mono font-bold text-slate-400">#${q.id}</span>
                 <span class="px-2 py-0.5 rounded font-bold ${q.type==='MCQ'?'bg-indigo-50 text-brand-700':'bg-amber-50 text-amber-800'}">${q.type==='MCQ'?'MCQ (0.25đ)':'Đúng/Sai (1.0đ)'}</span>
                 <span class="px-2 py-0.5 rounded bg-slate-100 text-slate-600 font-semibold">${escapeHtml(q.level || '')}</span>
+                ${qImgs.length ? `<span class="px-2 py-0.5 rounded bg-sky-50 text-sky-700 border border-sky-200 font-bold"><i class="fa-regular fa-image mr-1"></i>${qImgs.length} ảnh</span>` : ''}
               </div>
               <div class="flex gap-2">
                 <button type="button" onclick="openQuestionModal(${q.id})" class="text-brand-600 font-bold hover:underline">Sửa</button>
@@ -2284,12 +2817,16 @@ NOTIFY pgrst, 'reload schema';`;
               </div>
             </div>
             ${q.type==='TF' && (q.contextTitle || q.contextDesc) ? `<div class="p-2.5 rounded-xl bg-indigo-50/60 border border-indigo-100 text-xs space-y-0.5"><div class="font-bold text-brand-700 rich-content">${renderRichText(q.contextTitle || '')}</div><div class="text-slate-600 rich-content">${renderRichText(q.contextDesc || '')}</div></div>` : ''}
-            <div class="text-sm font-bold text-slate-900 rich-content">${renderRichText(q.prompt)}</div>
-            ${q.imageUrl ? `<img src="${escapeHtml(q.imageUrl)}" alt="Hình minh họa" class="max-h-48 rounded-xl border border-slate-200">` : ''}
+            ${QuestionImages.renderBlock(qImgs, 'before_question')}
+            <div class="text-sm font-bold text-slate-900 rich-content">${QuestionImages.renderPromptWithBetween(q.prompt, qImgs)}</div>
+            ${QuestionImages.renderBlock(qImgs, 'after_question')}
+            ${QuestionImages.renderBlock(qImgs, 'before_options')}
             ${q.type==='MCQ' ? `<div class="grid sm:grid-cols-2 gap-1.5 text-xs">${(q.options||[]).map((o,i)=>`<div class="p-2 rounded-lg border ${i===q.correctIndex?'bg-emerald-50 border-emerald-300 font-bold text-emerald-900':'bg-slate-50 border-slate-100'} rich-content">${renderRichText(o)}</div>`).join('')}</div>`
               : `<div class="space-y-1 text-xs">${(q.statements||[]).map(st=>`<div class="p-2 rounded-lg bg-slate-50 flex justify-between gap-2"><span class="rich-content">${escapeHtml(st.key)}) ${renderRichText(st.text)}</span><span class="font-bold ${st.isTrue?'text-emerald-600':'text-rose-600'} flex-shrink-0">${st.isTrue?'Đúng':'Sai'}</span></div>`).join('')}</div>`}
+            ${QuestionImages.renderBlock(qImgs, 'after_options')}
             ${q.explanation ? `<div class="text-xs text-slate-500 bg-slate-50/80 border border-slate-100 rounded-lg p-2 rich-content">💡 ${renderRichText(q.explanation)}</div>` : ''}
-          </div>`).join('') || `<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">Không tìm thấy câu hỏi phù hợp.</div>`}
+          </div>`;
+          }).join('') || `<div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">Không tìm thấy câu hỏi phù hợp.</div>`}
         </div>`;
     }
 
@@ -2297,6 +2834,143 @@ NOTIFY pgrst, 'reload schema';`;
       const isTf = document.getElementById('qmType')?.value === 'TF';
       document.getElementById('qmMcqFields')?.classList.toggle('hidden', isTf);
       document.getElementById('qmTfFields')?.classList.toggle('hidden', !isTf);
+      updateQuestionModalPreview();
+    }
+
+    let _qmDraftImages = [];
+    let _qmRemovedImages = [];
+
+    function renderQmImagesEditor() {
+      const box = document.getElementById('qmImagesList');
+      if (!box) return;
+      if (!_qmDraftImages.length) {
+        box.innerHTML = `<div class="p-3 rounded-xl border border-dashed border-slate-300 text-center text-[11px] text-slate-500">Chưa có hình ảnh nào. Hãy tải ảnh từ máy tính, chọn từ kho ảnh Cloud hoặc dán URL.</div>`;
+        return;
+      }
+      box.innerHTML = _qmDraftImages.map((im, idx) => `
+        <div class="p-2.5 rounded-xl bg-white border border-slate-200 space-y-2">
+          <div class="flex items-start gap-3">
+            <img src="${escapeHtml(im.url)}" alt="${escapeHtml(im.alt || '')}" data-lb-alt="${escapeHtml(im.alt || 'Hình minh họa')}" data-lb-caption="${escapeHtml(im.caption || '')}" onclick="openImageLightboxFromEl(this)" class="w-20 h-16 object-contain rounded-lg border border-slate-200 bg-slate-50 cursor-zoom-in flex-shrink-0">
+            <div class="flex-1 min-w-0 grid sm:grid-cols-3 gap-1.5 text-[11px]">
+              <div>
+                <label class="font-bold text-slate-500 block">Vị trí</label>
+                <select onchange="_qmDraftImages[${idx}].position=this.value;updateQuestionModalPreview();" class="w-full px-2 py-1 rounded-lg border border-slate-200 bg-white">
+                  ${IMAGE_POSITIONS.map(p => `<option value="${p.value}" ${im.position===p.value?'selected':''}>${p.label}</option>`).join('')}
+                </select>
+              </div>
+              <div>
+                <label class="font-bold text-slate-500 block">Căn lề</label>
+                <select onchange="_qmDraftImages[${idx}].align=this.value;updateQuestionModalPreview();" class="w-full px-2 py-1 rounded-lg border border-slate-200 bg-white">
+                  <option value="left" ${im.align==='left'?'selected':''}>Trái</option>
+                  <option value="center" ${im.align==='center'?'selected':''}>Giữa</option>
+                  <option value="right" ${im.align==='right'?'selected':''}>Phải</option>
+                </select>
+              </div>
+              <div>
+                <label class="font-bold text-slate-500 block">Kích thước: <span id="qmImgW${idx}">${im.widthPct || 100}%</span></label>
+                <input type="range" min="25" max="100" step="5" value="${im.widthPct || 100}" oninput="_qmDraftImages[${idx}].widthPct=Number(this.value);document.getElementById('qmImgW${idx}').textContent=this.value+'%';updateQuestionModalPreview();" class="w-full accent-indigo-600">
+              </div>
+            </div>
+          </div>
+          <div class="grid sm:grid-cols-2 gap-1.5 text-[11px]">
+            <input value="${escapeHtml(im.caption || '')}" oninput="_qmDraftImages[${idx}].caption=this.value;updateQuestionModalPreview();" placeholder="Chú thích ảnh (tùy chọn)" class="px-2.5 py-1 rounded-lg border border-slate-200">
+            <input value="${escapeHtml(im.alt || '')}" oninput="_qmDraftImages[${idx}].alt=this.value;updateQuestionModalPreview();" placeholder="Mô tả thay thế (alt)" class="px-2.5 py-1 rounded-lg border border-slate-200">
+          </div>
+          <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <span class="text-slate-400 truncate max-w-[200px]">${escapeHtml(im.fileName || im.imageId || '')} ${im.width && im.height ? `(${im.width}×${im.height})` : ''} ${im._pendingUpload ? '<strong class="text-amber-700">• Sẽ tải lên khi Lưu</strong>' : '<strong class="text-emerald-700">• Đã lưu bền vững</strong>'}</span>
+            <div class="flex items-center gap-3 font-bold">
+              <label class="text-brand-600 hover:underline cursor-pointer">Thay ảnh<input type="file" accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp" class="hidden" onchange="replaceQmDraftImage(${idx},event)"></label>
+              <button type="button" onclick="removeQmDraftImage(${idx})" class="text-rose-600 hover:underline">Xóa</button>
+            </div>
+          </div>
+        </div>`).join('');
+    }
+
+    async function addQmDraftImageFiles(event) {
+      const files = Array.from(event.target.files || []);
+      for (const file of files) {
+        try {
+          const prepared = await QuestionImages.measureAndPrepareImage(file, file.name);
+          _qmDraftImages.push(prepared);
+        } catch (e) {
+          showToast(e.message, 5000);
+        }
+      }
+      event.target.value = '';
+      renderQmImagesEditor();
+      updateQuestionModalPreview();
+    }
+
+    async function replaceQmDraftImage(idx, event) {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      try {
+        const old = _qmDraftImages[idx];
+        const prepared = await QuestionImages.measureAndPrepareImage(file, file.name);
+        prepared.position = old.position;
+        prepared.align = old.align;
+        prepared.widthPct = old.widthPct;
+        prepared.caption = old.caption;
+        prepared.alt = old.alt || prepared.alt;
+        if (old?.storagePath) _qmRemovedImages.push(old);
+        _qmDraftImages[idx] = prepared;
+        renderQmImagesEditor();
+        updateQuestionModalPreview();
+      } catch (e) {
+        showToast(e.message, 5000);
+      }
+      event.target.value = '';
+    }
+
+    function removeQmDraftImage(idx) {
+      const [removed] = _qmDraftImages.splice(idx, 1);
+      if (removed?.storagePath) _qmRemovedImages.push(removed);
+      renderQmImagesEditor();
+      updateQuestionModalPreview();
+    }
+
+    function addQmDraftImageByUrl() {
+      const inp = document.getElementById('qmImg');
+      const url = (inp?.value || '').trim();
+      if (!url) return showToast('Vui lòng dán đường dẫn hình ảnh!');
+      if (!QuestionImages.isSafeUrl(url)) return showToast('Đường dẫn ảnh không hợp lệ (dùng https:// hoặc đường dẫn ảnh hợp lệ).');
+      _qmDraftImages.push({
+        imageId: QuestionImages.makeId('IMG'),
+        url, storagePath: '', position: 'after_question',
+        alt: 'Hình minh họa câu hỏi', caption: '', align: 'center', widthPct: 100,
+        fileName: '', fileType: '', width: 0, height: 0, uploadedAt: new Date().toISOString(), _pendingUpload: false
+      });
+      if (inp) inp.value = '';
+      renderQmImagesEditor();
+      updateQuestionModalPreview();
+    }
+
+    async function toggleQmCloudGallery() {
+      const wrap = document.getElementById('qmCloudGalleryWrap');
+      if (!wrap) return;
+      const willOpen = wrap.classList.contains('hidden');
+      wrap.classList.toggle('hidden', !willOpen);
+      if (!willOpen) return;
+      wrap.innerHTML = '<div class="text-[11px] text-slate-500 p-2">Đang tải thư viện ảnh từ Supabase...</div>';
+      const list = await Cloud.pullQuestionImages();
+      if (!list.length) {
+        wrap.innerHTML = '<div class="text-[11px] text-slate-500 p-2">Chưa có ảnh nào trong kho ảnh Cloud (hoặc chưa cấu hình Supabase Storage).</div>';
+        return;
+      }
+      wrap.innerHTML = `<div class="grid grid-cols-3 sm:grid-cols-4 gap-2 max-h-40 overflow-y-auto p-1">
+        ${list.map((g, gi) => `<button type="button" onclick="pickQmGalleryImage(${gi})" class="p-1 rounded-lg border border-slate-200 hover:border-brand-500 bg-white text-left">
+          <img src="${escapeHtml(g.url)}" alt="${escapeHtml(g.alt||'')}" class="w-full h-14 object-contain rounded bg-slate-50">
+          <div class="text-[9px] text-slate-500 truncate mt-0.5">${escapeHtml(g.fileName || g.imageId)}</div>
+        </button>`).join('')}
+      </div>`;
+    }
+
+    function pickQmGalleryImage(gi) {
+      const g = Cloud.imageGallery[gi];
+      if (!g) return;
+      _qmDraftImages.push({ ...g, imageId: QuestionImages.makeId('IMG'), _pendingUpload: false });
+      document.getElementById('qmCloudGalleryWrap')?.classList.add('hidden');
+      renderQmImagesEditor();
       updateQuestionModalPreview();
     }
 
@@ -2308,11 +2982,15 @@ NOTIFY pgrst, 'reload schema';`;
       const ctxTitle = isTf ? (document.getElementById('qmCtxTitle')?.value || '') : '';
       const ctxDesc = isTf ? (document.getElementById('qmCtxDesc')?.value || '') : '';
       const exp = document.getElementById('qmExp')?.value || '';
+      const imgs = _qmDraftImages;
       let parts = [];
       if (ctxTitle || ctxDesc) {
         parts.push(`<div class="p-2 rounded-lg bg-indigo-50/70 border border-indigo-100 mb-2"><div class="font-bold text-brand-700 text-xs">${renderRichText(ctxTitle)}</div><div class="text-xs text-slate-600">${renderRichText(ctxDesc)}</div></div>`);
       }
-      parts.push(`<div class="font-bold text-slate-900">${renderRichText(prompt) || '<span class="text-slate-400 italic">Xem trước nội dung câu hỏi…</span>'}</div>`);
+      parts.push(QuestionImages.renderBlock(imgs, 'before_question'));
+      parts.push(`<div class="font-bold text-slate-900">${QuestionImages.renderPromptWithBetween(prompt, imgs) || '<span class="text-slate-400 italic">Xem trước nội dung câu hỏi…</span>'}</div>`);
+      parts.push(QuestionImages.renderBlock(imgs, 'after_question'));
+      parts.push(QuestionImages.renderBlock(imgs, 'before_options'));
       if (isTf) {
         const stLines = [0,1,2,3].map(i => ({ key: ['a','b','c','d'][i], val: document.getElementById('qmStText' + i)?.value || '' })).filter(x => x.val.trim());
         if (stLines.length) {
@@ -2324,6 +3002,7 @@ NOTIFY pgrst, 'reload schema';`;
           parts.push(`<div class="mt-2 grid sm:grid-cols-2 gap-1 text-xs">${optLines.map(x => `<div class="px-2 py-1 rounded bg-white border border-slate-200"><strong>${x.key}.</strong> ${renderRichText(stripOptionPrefixForDisplay(x.val))}</div>`).join('')}</div>`);
         }
       }
+      parts.push(QuestionImages.renderBlock(imgs, 'after_options'));
       if (exp) parts.push(`<div class="text-xs text-slate-500 mt-1.5 pt-1.5 border-t border-slate-200">💡 ${renderRichText(exp)}</div>`);
       box.innerHTML = parts.join('');
     }
@@ -2333,6 +3012,8 @@ NOTIFY pgrst, 'reload schema';`;
       const lessons = Store.getLessons(), topics = Store.getTopics();
       const isTf = q?.type === 'TF';
       const stList = ['a','b','c','d'].map((k, i) => q?.statements?.[i] || { key: k, level: 'Thông hiểu', text: '', isTrue: false, explanation: '' });
+      _qmDraftImages = q ? QuestionImages.normalize(q).map(x => ({ ...x })) : [];
+      _qmRemovedImages = [];
       document.getElementById('genericModalTitle').textContent = q ? `Sửa câu hỏi #${q.id}` : 'Thêm câu hỏi mới';
       document.getElementById('genericModalBody').innerHTML = `
         <div class="grid sm:grid-cols-3 gap-3">
@@ -2344,14 +3025,22 @@ NOTIFY pgrst, 'reload schema';`;
           <label class="font-bold block mb-1">Nội dung câu hỏi (mã thẻ HTML như &lt;img&gt;, &lt;a&gt;, &lt;audio&gt;, &lt;source&gt;, &lt;table&gt;… được hiển thị an toàn dạng mã) *</label>
           <textarea id="qmPrompt" rows="3" oninput="updateQuestionModalPreview()" class="w-full px-3 py-2 rounded-xl border border-slate-200 font-mono text-xs">${escapeHtml(q?.prompt || '')}</textarea>
         </div>
-        <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
-          <div class="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Xem trước hiển thị an toàn (không thực thi HTML)</div>
-          <div id="qmPreview" class="rich-content text-sm"></div>
+        <div class="p-3 rounded-xl bg-indigo-50/50 border border-indigo-200 space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <label class="font-extrabold text-brand-700 flex items-center gap-1.5"><i class="fa-regular fa-images"></i> Quản lý hình ảnh câu hỏi</label>
+            <div class="flex flex-wrap gap-1.5">
+              <label class="px-2.5 py-1.5 rounded-lg bg-brand-600 hover:bg-brand-700 text-white font-bold text-[11px] cursor-pointer"><i class="fa-solid fa-upload mr-1"></i>Tải ảnh từ máy<input type="file" multiple accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp" class="hidden" onchange="addQmDraftImageFiles(event)"></label>
+              <button type="button" onclick="toggleQmCloudGallery()" class="px-2.5 py-1.5 rounded-lg bg-white border border-indigo-200 text-brand-700 font-bold text-[11px]"><i class="fa-solid fa-cloud mr-1"></i>Chọn ảnh đã tải</button>
+            </div>
+          </div>
+          <div class="flex gap-2">
+            <input id="qmImg" placeholder="Hoặc dán URL hình ảnh (https://...) rồi bấm Thêm" class="flex-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs">
+            <button type="button" onclick="addQmDraftImageByUrl()" class="px-3 py-1.5 rounded-lg bg-slate-800 text-white font-bold text-[11px]">Thêm URL</button>
+          </div>
+          <div id="qmCloudGalleryWrap" class="hidden p-2 rounded-xl bg-white border border-slate-200"></div>
+          <div id="qmImagesList" class="space-y-2"></div>
         </div>
-        <div class="grid sm:grid-cols-2 gap-3">
-          <div><label class="font-bold block mb-1">Link hình ảnh đính kèm (tùy chọn)</label><input id="qmImg" value="${escapeHtml(q?.imageUrl || '')}" placeholder="https://..." class="w-full px-3 py-2 rounded-xl border border-slate-200"></div>
-          <div><label class="font-bold block mb-1">Chủ đề</label><select id="qmTopic" class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white">${topics.map(t=>`<option value="${escapeHtml(t.id)}" ${q?.topicId===t.id?'selected':''}>${escapeHtml(t.name)}</option>`).join('')}</select></div>
-        </div>
+        <div><label class="font-bold block mb-1">Chủ đề</label><select id="qmTopic" class="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white">${topics.map(t=>`<option value="${escapeHtml(t.id)}" ${q?.topicId===t.id?'selected':''}>${escapeHtml(t.name)}</option>`).join('')}</select></div>
         <div id="qmMcqFields" class="${isTf ? 'hidden' : ''} space-y-3">
           <div class="grid sm:grid-cols-2 gap-2">
             ${[0,1,2,3].map(i=>`<div><label class="font-bold block mb-1">Phương án ${String.fromCharCode(65+i)}</label><input id="qmOpt${i}" oninput="updateQuestionModalPreview()" value="${escapeHtml(q?.options?.[i] || '')}" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono"></div>`).join('')}
@@ -2377,28 +3066,58 @@ NOTIFY pgrst, 'reload schema';`;
             </div>`).join('')}
           </div>
         </div>
-        <div><label class="font-bold block mb-1">Giải thích đáp án (hỗ trợ HTML)</label><textarea id="qmExp" rows="2" oninput="updateQuestionModalPreview()" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs">${escapeHtml(q?.explanation || '')}</textarea></div>
+        <div><label class="font-bold block mb-1">Giải thích đáp án</label><textarea id="qmExp" rows="2" oninput="updateQuestionModalPreview()" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs">${escapeHtml(q?.explanation || '')}</textarea></div>
+        <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
+          <div class="text-[11px] font-bold text-slate-500 uppercase tracking-wide">Xem trước câu hỏi hoàn chỉnh (không thực thi HTML)</div>
+          <div id="qmPreview" class="rich-content text-sm"></div>
+        </div>
         <div class="flex justify-end gap-2 pt-2">
           <button type="button" onclick="closeModal('modal-generic')" class="px-4 py-2 rounded-xl bg-slate-100 font-bold">Hủy</button>
-          <button type="button" onclick="saveQuestionModal(${editId || 'null'})" class="px-5 py-2 rounded-xl bg-brand-600 text-white font-bold">Lưu câu hỏi</button>
+          <button type="button" id="qmSaveBtn" onclick="saveQuestionModal(${editId || 'null'})" class="px-5 py-2 rounded-xl bg-brand-600 text-white font-bold">Lưu câu hỏi</button>
         </div>`;
       openModal('modal-generic');
+      renderQmImagesEditor();
       updateQuestionModalPreview();
     }
 
     async function saveQuestionModal(editId) {
       const prompt = document.getElementById('qmPrompt').value.trim();
       if (!prompt) return showToast('Vui lòng nhập nội dung câu hỏi!');
+      const btn = document.getElementById('qmSaveBtn');
+      if (btn) { btn.disabled = true; btn.textContent = 'Đang lưu...'; }
       const list = Store.getQuestions();
+      const qId = editId || (Math.max(0, ...list.map(x => Number(x.id) || 0)) + 1);
       const type = document.getElementById('qmType').value;
+
+      // Upload any pending images to Supabase Storage (exam-images/bank/{qId}/...)
+      const finalImages = [];
+      let uploadFailed = 0;
+      for (const im of _qmDraftImages) {
+        if (im._pendingUpload || im.blob || String(im.url || '').startsWith('data:image/')) {
+          const up = await Cloud.uploadQuestionImage(im, 'bank', qId);
+          if (up.ok) {
+            finalImages.push(up.image);
+          } else {
+            uploadFailed++;
+            finalImages.push({ ...im, blob: undefined, _pendingUpload: true });
+          }
+        } else {
+          finalImages.push({ ...im, blob: undefined });
+        }
+      }
+      for (const rm of _qmRemovedImages) {
+        if (rm.storagePath) await Cloud.deleteQuestionImageRecord(rm);
+      }
+
       const newQ = {
-        id: editId || (Math.max(0, ...list.map(x => Number(x.id) || 0)) + 1),
+        id: qId,
         part: type === 'MCQ' ? 1 : 2,
         type,
         level: document.getElementById('qmLevel').value,
         lessonId: document.getElementById('qmLesson').value,
         topicId: document.getElementById('qmTopic').value,
-        imageUrl: document.getElementById('qmImg').value.trim(),
+        imageUrl: finalImages[0]?.url && /^https?:\/\//i.test(finalImages[0].url) ? finalImages[0].url : '',
+        images: finalImages,
         prompt,
         contextTitle: type === 'TF' ? (document.getElementById('qmCtxTitle')?.value.trim() || '') : '',
         contextDesc: type === 'TF' ? (document.getElementById('qmCtxDesc')?.value.trim() || '') : '',
@@ -2416,10 +3135,19 @@ NOTIFY pgrst, 'reload schema';`;
       const idx = list.findIndex(x => x.id === newQ.id);
       if (idx >= 0) list[idx] = { ...list[idx], ...newQ }; else list.push(newQ);
       Store.saveQuestions(list);
-      await Cloud.saveQuestion(newQ);
+      const res = await Cloud.saveQuestion(newQ);
+      if (btn) { btn.disabled = false; btn.textContent = 'Lưu câu hỏi'; }
       closeModal('modal-generic');
       renderTeacherPanel();
-      showToast('Đã lưu câu hỏi vào ngân hàng!');
+      if (uploadFailed > 0) {
+        showToast(`Đã lưu câu hỏi nhưng ${uploadFailed} ảnh chưa tải lên được Supabase Storage (${Cloud.lastImageError}).`, 7000);
+      } else if (!res.ok) {
+        showToast(`Đã lưu cục bộ (Supabase: ${res.error}).`, 6000);
+      } else if (res.missingCols?.includes('images')) {
+        showToast('Đã lưu nhưng bảng quiz_questions thiếu cột images. Bấm "Copy SQL cấu hình ảnh & Storage" để cập nhật!', 7000);
+      } else {
+        showToast('Đã lưu câu hỏi và hình ảnh lên Supabase Cloud!');
+      }
     }
 
     function duplicateQuestion(id) {
@@ -2650,8 +3378,8 @@ NOTIFY pgrst, 'reload schema';`;
           });
       },
 
-      // Parse .docx directly from OOXML word/document.xml using JSZip + DOMParser
-      // Inspects every paragraph (<w:p>) and every run (<w:r>) for <w:rPr>/<w:u>
+      // Parse .docx directly from OOXML word/document.xml + word/_rels/document.xml.rels
+      // Inspects every paragraph (<w:p>, including inside tables <w:tbl>) and every run (<w:r>) for underline AND embedded images (<a:blip>, <v:imagedata>)
       async parseDocxBuffer(arrayBuffer) {
         if (!window.JSZip) throw new Error('Thiếu thư viện JSZip để đọc file .docx.');
         const zip = await window.JSZip.loadAsync(arrayBuffer);
@@ -2662,23 +3390,106 @@ NOTIFY pgrst, 'reload schema';`;
         const parseErr = xmlDoc.getElementsByTagName('parsererror')[0];
         if (parseErr) throw new Error('Không thể phân tích XML bên trong tệp Word.');
 
+        // Build rId -> media path map from word/_rels/document.xml.rels
+        const relsMap = new Map();
+        const relsFile = zip.file('word/_rels/document.xml.rels');
+        if (relsFile) {
+          const relsText = await relsFile.async('text');
+          const relsDoc = new DOMParser().parseFromString(relsText, 'application/xml');
+          Array.from(relsDoc.getElementsByTagName('Relationship')).forEach(rel => {
+            const id = rel.getAttribute('Id');
+            const target = rel.getAttribute('Target') || '';
+            const mode = rel.getAttribute('TargetMode') || '';
+            if (id && target) relsMap.set(id, { target, mode });
+          });
+        }
+
+        const mimeByExt = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', bmp: 'image/bmp', svg: 'image/svg+xml' };
+        const extractedWarnings = [];
+        const extractMediaByRid = async (rid, altText = '') => {
+          const rel = relsMap.get(rid);
+          if (!rel) return null;
+          if (rel.mode === 'External') {
+            extractedWarnings.push(`Không thể trích xuất ảnh liên kết ngoài (${rel.target}).`);
+            return null;
+          }
+          const normalizedPath = rel.target.startsWith('/') ? rel.target.slice(1) : (rel.target.startsWith('word/') ? rel.target : `word/${rel.target.replace(/^\.\//, '')}`);
+          const mediaEntry = zip.file(normalizedPath);
+          if (!mediaEntry) {
+            extractedWarnings.push(`Không tìm thấy dữ liệu ảnh "${normalizedPath}" trong file Word.`);
+            return null;
+          }
+          const ext = (normalizedPath.split('.').pop() || '').toLowerCase();
+          const mime = mimeByExt[ext];
+          if (!mime || ext === 'svg') {
+            extractedWarnings.push(`Ảnh "${normalizedPath}" định dạng .${ext || '?'} cần chuyển sang PNG/JPG trước khi hiển thị trên trình duyệt.`);
+            return null;
+          }
+          const u8 = await mediaEntry.async('uint8array');
+          const blob = new Blob([u8], { type: mime });
+          const fileName = normalizedPath.split('/').pop() || `image.${ext}`;
+          try {
+            const prepared = await QuestionImages.measureAndPrepareImage(blob, fileName);
+            if (altText) prepared.alt = altText;
+            return prepared;
+          } catch (e) {
+            extractedWarnings.push(e.message);
+            return null;
+          }
+        };
+
         const W_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
         const getByLocal = (node, name) => {
           const a = node.getElementsByTagNameNS(W_NS, name);
           return a.length ? a : node.getElementsByTagName('w:' + name);
         };
+        const getAllByLocal = (node, localName) => {
+          const all = [];
+          const walk = (n) => {
+            if (!n || !n.childNodes) return;
+            for (const ch of n.childNodes) {
+              if (ch.nodeType === 1) {
+                const ln = ch.localName || String(ch.nodeName || '').split(':').pop();
+                if (ln === localName) all.push(ch);
+                walk(ch);
+              }
+            }
+          };
+          walk(node);
+          return all;
+        };
 
         const paragraphs = Array.from(getByLocal(xmlDoc, 'p'));
         const richLines = [];
 
-        paragraphs.forEach(p => {
+        for (const p of paragraphs) {
           const segments = [];
-          let hasImage = false;
+          const paraImages = [];
           const runs = Array.from(p.childNodes).filter(n => n.localName === 'r' || n.nodeName === 'w:r' || n.nodeName === 'w:hyperlink');
 
-          const processRun = (r) => {
-            if (getByLocal(r, 'drawing').length || getByLocal(r, 'pict').length) {
-              hasImage = true;
+          const processRun = async (r) => {
+            // 1) DrawingML images (<a:blip r:embed="rIdX">)
+            const blips = getAllByLocal(r, 'blip');
+            for (const blip of blips) {
+              const rEmbed = blip.getAttribute('r:embed') || blip.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'embed');
+              const rLink = blip.getAttribute('r:link') || blip.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'link');
+              const docPr = getAllByLocal(r, 'docPr')[0];
+              const altText = docPr ? (docPr.getAttribute('descr') || docPr.getAttribute('title') || docPr.getAttribute('name') || '') : '';
+              if (rEmbed) {
+                const imgObj = await extractMediaByRid(rEmbed, altText);
+                if (imgObj) paraImages.push(imgObj);
+              } else if (rLink) {
+                extractedWarnings.push(`Ảnh liên kết ngoài (${rLink}) cần tải lên thủ công.`);
+              }
+            }
+            // 2) Legacy VML images (<v:imagedata r:id="rIdX">)
+            const vmlImgs = getAllByLocal(r, 'imagedata');
+            for (const vi of vmlImgs) {
+              const rId = vi.getAttribute('r:id') || vi.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id');
+              if (rId) {
+                const imgObj = await extractMediaByRid(rId, vi.getAttribute('o:title') || '');
+                if (imgObj) paraImages.push(imgObj);
+              }
             }
             const rPr = getByLocal(r, 'rPr')[0];
             let underlined = false;
@@ -2696,48 +3507,189 @@ NOTIFY pgrst, 'reload schema';`;
               else if (ch.localName === 'br' || ch.nodeName === 'w:br') parts.push('\n');
             });
             const text = parts.join('');
-            if (text) segments.push({ text, underlined });
+            if (text) segments.push({ text, underlined, isTag: false });
           };
 
-          runs.forEach(node => {
+          for (const node of runs) {
             if (node.localName === 'hyperlink' || node.nodeName === 'w:hyperlink') {
-              Array.from(getByLocal(node, 'r')).forEach(processRun);
+              for (const rr of Array.from(getByLocal(node, 'r'))) await processRun(rr);
             } else {
-              processRun(node);
+              await processRun(node);
             }
-          });
+          }
 
-          // Split paragraphs containing embedded soft line breaks (\n)
+          // Split paragraphs containing embedded soft line breaks (\n), attaching images cleanly without losing any
           let currentSegs = [];
-          const flush = () => {
+          let imgAttached = false;
+          const flush = (attachImgs = false) => {
             const raw = currentSegs.map(s => s.text).join('').trim();
-            if (raw || hasImage) {
-              const finalRaw = raw || '[Hình ảnh đính kèm]';
+            const imgsForLine = (attachImgs && !imgAttached && paraImages.length) ? paraImages.slice() : [];
+            if (imgsForLine.length) imgAttached = true;
+            if (raw || imgsForLine.length) {
               richLines.push({
-                raw: finalRaw,
-                segments: currentSegs.length ? currentSegs : [{ text: finalRaw, underlined: false }],
+                raw,
+                segments: currentSegs.length ? currentSegs : [],
                 hasAnyUnderline: currentSegs.some(s => s.underlined && s.text.trim().length > 0),
-                hasImage
+                hasImage: imgsForLine.length > 0,
+                images: imgsForLine
               });
             }
             currentSegs = [];
-            hasImage = false;
           };
 
           segments.forEach(seg => {
             if (seg.text.includes('\n')) {
               const pieces = seg.text.split('\n');
               pieces.forEach((piece, idx) => {
-                if (piece) currentSegs.push({ text: piece, underlined: seg.underlined });
-                if (idx < pieces.length - 1) flush();
+                if (piece) currentSegs.push({ text: piece, underlined: seg.underlined, isTag: false });
+                if (idx < pieces.length - 1) flush(false);
               });
             } else {
               currentSegs.push(seg);
             }
           });
-          flush();
-        });
+          flush(true);
+        }
 
+        this.lastExtractWarnings = extractedWarnings;
+        return richLines;
+      },
+
+      // Run OCR in browser via Tesseract.js (Vietnamese + English) loaded lazily only when needed
+      async runOcrOnImage(dataUrlOrCanvas, onProgress) {
+        if (!window.Tesseract) {
+          if (onProgress) onProgress('Đang tải bộ nhận diện chữ OCR (Tesseract.js)...');
+          await loadScriptOnce('https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js');
+        }
+        const worker = await window.Tesseract.createWorker('vie+eng', 1, {
+          logger: m => {
+            if (onProgress && m?.status) {
+              const pct = typeof m.progress === 'number' ? ` (${Math.round(m.progress * 100)}%)` : '';
+              onProgress(`OCR: ${m.status}${pct}`);
+            }
+          }
+        });
+        try {
+          const res = await worker.recognize(dataUrlOrCanvas);
+          return String(res?.data?.text || '').replace(/\r\n?/g, '\n');
+        } finally {
+          await worker.terminate();
+        }
+      },
+
+      // Parse PDF via PDF.js (text layer + embedded image detection + OCR on scanned pages)
+      async parsePdfBuffer(arrayBuffer, onProgress) {
+        if (!window.pdfjsLib) {
+          if (onProgress) onProgress('Đang tải bộ đọc PDF (PDF.js)...');
+          await loadScriptOnce('https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js');
+          window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+        }
+        const doc = await window.pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+        const richLines = [];
+        const warnings = [];
+        const OPS = window.pdfjsLib.OPS || {};
+
+        for (let pNum = 1; pNum <= doc.numPages; pNum++) {
+          if (onProgress) onProgress(`Đang xử lý trang PDF ${pNum}/${doc.numPages}...`);
+          const page = await doc.getPage(pNum);
+          const textContent = await page.getTextContent();
+          const items = (textContent.items || []).filter(it => String(it.str || '').trim().length > 0);
+          const plainLen = items.map(it => it.str).join(' ').trim().length;
+
+          // Detect embedded raster images in page operator list
+          let hasEmbeddedImage = false;
+          try {
+            const opList = await page.getOperatorList();
+            for (const fn of opList.fnArray || []) {
+              if (fn === OPS.paintImageXObject || fn === OPS.paintInlineImageXObject || fn === OPS.paintJpegXObject) {
+                hasEmbeddedImage = true;
+                break;
+              }
+            }
+          } catch (e) {}
+
+          const isScannedPage = plainLen < 40;
+          let pageImgObj = null;
+
+          if (hasEmbeddedImage || isScannedPage) {
+            const vp = page.getViewport({ scale: 1.6 });
+            const scaleCap = vp.width > 1600 ? (1600 / vp.width) : 1;
+            const finalVp = page.getViewport({ scale: 1.6 * scaleCap });
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.round(finalVp.width));
+            canvas.height = Math.max(1, Math.round(finalVp.height));
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            await page.render({ canvasContext: ctx, viewport: finalVp }).promise;
+            const blob = await new Promise(res => canvas.toBlob(res, 'image/jpeg', 0.85));
+            pageImgObj = await QuestionImages.measureAndPrepareImage(blob, `pdf-trang-${pNum}.jpg`);
+            pageImgObj.alt = `Hình minh họa trang ${pNum} PDF`;
+            pageImgObj.needsReview = true;
+          }
+
+          let pageTextLines = [];
+          if (isScannedPage && pageImgObj) {
+            try {
+              const ocrText = await this.runOcrOnImage(pageImgObj.url, msg => onProgress && onProgress(`Trang ${pNum}/${doc.numPages} - ${msg}`));
+              pageTextLines = this.plainTextToRichLines(ocrText);
+              warnings.push(`Trang ${pNum} là bản scan: đã chạy OCR và giữ nguyên ảnh trang ${pNum} để bảo toàn sơ đồ/hình vẽ.`);
+            } catch (ocrErr) {
+              warnings.push(`Trang ${pNum} là bản scan nhưng OCR lỗi (${ocrErr.message}). Đã giữ nguyên ảnh trang để giáo viên nhập thủ công.`);
+            }
+          } else {
+            // Sort text items by vertical Y (top-to-bottom) then X (left-to-right)
+            const sorted = items.slice().sort((a, b) => {
+              const dy = Math.abs((b.transform?.[5] || 0) - (a.transform?.[5] || 0));
+              if (dy > 5) return (b.transform?.[5] || 0) - (a.transform?.[5] || 0);
+              return (a.transform?.[4] || 0) - (b.transform?.[4] || 0);
+            });
+            const grouped = [];
+            for (const it of sorted) {
+              const y = it.transform?.[5] || 0;
+              const last = grouped[grouped.length - 1];
+              if (last && Math.abs(last.y - y) <= 5) last.text += ' ' + it.str;
+              else grouped.push({ y, text: String(it.str || '') });
+            }
+            pageTextLines = this.plainTextToRichLines(grouped.map(g => g.text).join('\n'));
+          }
+
+          if (pageImgObj) {
+            if (pageTextLines.length) {
+              pageTextLines[0].images = [...(pageTextLines[0].images || []), pageImgObj];
+              pageTextLines[0].hasImage = true;
+              if (!isScannedPage) warnings.push(`Trang ${pNum} có hình ảnh nhúng: đã đính kèm ảnh trang ${pNum} — vui lòng kiểm tra hoặc thay bằng ảnh cắt riêng nếu cần.`);
+            } else {
+              richLines.push({ raw: `[Trang ${pNum} PDF]`, segments: [], hasAnyUnderline: false, hasImage: true, images: [pageImgObj] });
+            }
+          }
+          richLines.push(...pageTextLines);
+        }
+
+        this.lastExtractWarnings = warnings;
+        return richLines;
+      },
+
+      // Parse standalone scanned image (PNG/JPG/JPEG/WEBP) via OCR while keeping the image intact
+      async parseImageFile(file, onProgress) {
+        if (onProgress) onProgress(`Đang chuẩn bị ảnh ${file.name}...`);
+        const prepared = await QuestionImages.measureAndPrepareImage(file, file.name);
+        prepared.needsReview = true;
+        let richLines = [];
+        const warnings = [];
+        try {
+          const ocrText = await this.runOcrOnImage(prepared.url, onProgress);
+          richLines = this.plainTextToRichLines(ocrText);
+        } catch (e) {
+          warnings.push(`Không thể chạy OCR trên ảnh (${e.message}). Vẫn giữ nguyên ảnh để giáo viên nhập câu hỏi thủ công.`);
+        }
+        if (richLines.length) {
+          richLines[0].images = [prepared];
+          richLines[0].hasImage = true;
+        } else {
+          richLines.push({ raw: `[Ảnh đề thi: ${file.name}]`, segments: [], hasAnyUnderline: false, hasImage: true, images: [prepared] });
+        }
+        this.lastExtractWarnings = warnings;
         return richLines;
       },
 
@@ -2814,26 +3766,37 @@ NOTIFY pgrst, 'reload schema';`;
         return { mode: 'lines', richLines };
       },
 
-      // Split rich lines into question blocks & classify accurately
+      lastExtractWarnings: [],
+      lastUnassignedImages: [],
+
+      // Split rich lines into question blocks & classify accurately while attaching every extracted image to its exact question & position
       parseRichLines(richLines, options = {}) {
         const confirmTf = Boolean(options.confirmTfConvention);
         const blocks = [];
+        const unassigned = [];
         let cur = [];
 
-        const isNewQuestionHeader = (line) => /^(?:câu|bài|question)\s*\d+\s*[\.\:\)\-]?\s*/i.test(line.raw);
-        const isOptionLine = (line) => /^\s*\*?\s*[A-Da-d]\s*\*?\s*[\.\)]\s*/.test(line.raw);
+        const isNewQuestionHeader = (line) => /^(?:câu|bài|question)\s*\d+\s*[\.\:\)\-]?\s*/i.test(line.raw || '');
 
         for (const line of richLines) {
-          if (!line.raw.trim()) continue;
-          if (isNewQuestionHeader(line)) {
+          const hasText = Boolean(String(line.raw || '').trim());
+          const hasImgs = Array.isArray(line.images) && line.images.length > 0;
+          if (!hasText && !hasImgs) continue;
+          if (hasText && isNewQuestionHeader(line)) {
             if (cur.length) blocks.push(cur);
             cur = [line];
+          } else if (cur.length) {
+            cur.push(line);
+          } else if (hasImgs && !hasText) {
+            // Image appeared before Câu 1 -> keep in unassigned pool for teacher manual attach (never drop!)
+            unassigned.push(...line.images);
           } else {
             cur.push(line);
           }
         }
         if (cur.length) blocks.push(cur);
 
+        this.lastUnassignedImages = unassigned;
         return blocks.map(blk => this.parseSingleBlock(blk, confirmTf)).filter(Boolean);
       },
 
@@ -2843,22 +3806,36 @@ NOTIFY pgrst, 'reload schema';`;
 
         const qLines = [];
         const optLines = [];
-        let hasImage = false;
+        const images = [];
+        let seenQuestionText = false;
         let seenOption = false;
 
         for (const line of lines) {
-          if (line.hasImage) hasImage = true;
           const matchTarget = Array.isArray(line.segments)
             ? line.segments.filter(s => !s.isTag).map(s => s.text).join('').trim()
-            : line.raw;
-          const mUp = matchTarget.match(mcqRe);
-          const mLo = matchTarget.match(tfRe);
+            : String(line.raw || '').trim();
+          const hasText = matchTarget.length > 0;
+          const mUp = hasText ? matchTarget.match(mcqRe) : null;
+          const mLo = hasText ? matchTarget.match(tfRe) : null;
+
+          // Determine exact image position relative to question content and options
+          if (Array.isArray(line.images) && line.images.length > 0) {
+            let pos = 'after_question';
+            if (!seenQuestionText && !hasText) pos = 'before_question';
+            else if (seenOption) pos = 'after_options';
+            else if (seenQuestionText) pos = 'after_question';
+            line.images.forEach(im => {
+              images.push({ ...im, position: im.position && im.position !== 'after_question' ? im.position : pos });
+            });
+          }
+
           if (mUp || mLo) {
             seenOption = true;
             optLines.push({ keyRaw: (mUp ? mUp[1] : mLo[1]), delim: matchTarget.match(/[\.\)]/)?.[0] || '.', line });
-          } else if (!seenOption) {
+          } else if (!seenOption && hasText) {
+            seenQuestionText = true;
             qLines.push(line.raw);
-          } else if (optLines.length > 0) {
+          } else if (optLines.length > 0 && hasText) {
             // Continuation line belonging to previous option/statement (multi-line option)
             const prev = optLines[optLines.length - 1];
             prev.line = {
@@ -2885,7 +3862,8 @@ NOTIFY pgrst, 'reload schema';`;
         const isTf4 = lowerKeys.length === 4 && ['a','b','c','d'].every(k => lowerKeys.includes(k));
 
         const warnings = [];
-        if (hasImage) warnings.push('Câu hỏi có hình ảnh trong Word (cần kiểm tra hoặc dán link ảnh nếu cần).');
+        const imageStatus = images.length === 0 ? 'none' : images.some(im => im.needsReview) ? 'needs_review' : 'detected';
+        if (imageStatus === 'needs_review') warnings.push('Cần kiểm tra hình ảnh được trích xuất từ PDF/scan.');
 
         if (isMcq4) {
           const markedKeys = [];
@@ -2908,7 +3886,7 @@ NOTIFY pgrst, 'reload schema';`;
             status = 'missing_answer';
             warnings.push('CHƯA XÁC ĐỊNH ĐÁP ÁN');
           }
-          return { type: 'multiple_choice', question: questionText, options, correctAnswer, status, warnings };
+          return { type: 'multiple_choice', question: questionText, options, correctAnswer, images, imageStatus, status, warnings };
         }
 
         if (isTf4) {
@@ -2928,18 +3906,22 @@ NOTIFY pgrst, 'reload schema';`;
               type: 'true_false',
               question: questionText,
               statements: statements.map(s => ({ ...s, answer: null })),
+              images,
+              imageStatus,
               status: 'missing_answer',
               warnings
             };
           }
-          return { type: 'true_false', question: questionText, statements, status: 'valid', warnings };
+          return { type: 'true_false', question: questionText, statements, images, imageStatus, status: 'valid', warnings };
         }
 
         return {
           type: 'unclassified',
-          question: questionText || lines.map(l => l.raw).join('\n'),
+          question: questionText || lines.map(l => l.raw).filter(Boolean).join('\n'),
           options: optLines.map(o => ({ key: o.keyRaw, text: o.line.raw })),
           correctAnswer: null,
+          images,
+          imageStatus,
           status: 'unclassified',
           warnings: ['Chưa phân loại được thành 4 phương án A-D hoặc 4 phát biểu a-d.']
         };
@@ -2947,6 +3929,10 @@ NOTIFY pgrst, 'reload schema';`;
     };
 
     State.parserItems = [];
+    State.parserUnassignedImages = [];
+    State.parserExtractWarnings = [];
+    State.parserProgressText = '';
+    State.parserReviewedChecked = false;
     State.parserTargetQuizContext = null; // { moduleCode, editId } when launched from Tạo bộ đề mới
 
     function openParserForBank() {
@@ -2966,17 +3952,19 @@ NOTIFY pgrst, 'reload schema';`;
 
     function renderTParser(el) {
       const items = State.parserItems || [];
+      const unassigned = State.parserUnassignedImages || [];
+      const extWarnings = State.parserExtractWarnings || [];
       const countValid = items.filter(x => x.status === 'valid').length;
       const countMissing = items.filter(x => x.status === 'missing_answer').length;
       const countErr = items.filter(x => x.status === 'error_multiple').length;
-      const countUn = items.filter(x => x.status === 'unclassified').length;
+      const countWithImg = items.filter(x => (x.images || []).length > 0).length;
 
       el.innerHTML = `
         <div class="bg-white rounded-2xl border border-slate-200 p-5 space-y-4 shadow-sm">
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 class="text-xl font-extrabold text-slate-900 flex items-center gap-2"><i class="fa-solid fa-wand-magic-sparkles text-violet-600"></i> Question Parser – Nhận Diện &amp; Phân Tích Tự Động</h2>
-              <p class="text-xs text-slate-500">Hỗ trợ dán trực tiếp từ Word (giữ định dạng gạch chân), file Word (.docx XML Run/Underline), Excel (.xlsx), file .txt</p>
+              <h2 class="text-xl font-extrabold text-slate-900 flex items-center gap-2"><i class="fa-solid fa-wand-magic-sparkles text-violet-600"></i> Question Parser – Nhận Diện Văn Bản &amp; Hình Ảnh Đề Thi</h2>
+              <p class="text-xs text-slate-500">Hỗ trợ Word (.docx nhúng ảnh kể cả trong bảng), PDF (trích xuất + OCR bản scan), Ảnh scan (PNG/JPG/WEBP), Excel (.xlsx), .txt và dán trực tiếp</p>
             </div>
             ${State.parserTargetQuizContext ? `<span class="px-3 py-1 rounded-full bg-indigo-50 text-brand-700 border border-indigo-200 text-xs font-bold">Đang gắn vào bộ đề mới (${escapeHtml(State.parserTargetQuizContext.moduleCode)})</span>` : ''}
           </div>
@@ -2984,12 +3972,12 @@ NOTIFY pgrst, 'reload schema';`;
           <!-- Input Sources -->
           <div class="grid md:grid-cols-2 gap-4">
             <div class="space-y-2">
-              <label class="block text-xs font-bold text-slate-700">Cách 1: Tải lên tệp (.docx, .xlsx, .txt)</label>
+              <label class="block text-xs font-bold text-slate-700">Cách 1: Tải lên tệp (.docx, .pdf, .png, .jpg, .webp, .xlsx, .txt)</label>
               <label class="flex flex-col items-center justify-center gap-2 p-5 rounded-2xl border-2 border-dashed border-indigo-200 bg-indigo-50/40 hover:bg-indigo-50 cursor-pointer transition text-center">
                 <i class="fa-solid fa-file-arrow-up text-2xl text-brand-600"></i>
-                <span class="text-xs font-bold text-brand-700">Chọn file Word (.docx), Excel (.xlsx) hoặc Text (.txt)</span>
-                <span class="text-[11px] text-slate-500">Tự động đọc Run &amp; gạch chân trong Word/Excel</span>
-                <input type="file" accept=".docx,.xlsx,.txt" class="hidden" onchange="handleParserFileUpload(event)">
+                <span class="text-xs font-bold text-brand-700">Chọn file Word (.docx), PDF (.pdf), Ảnh scan hoặc Excel/Text</span>
+                <span class="text-[11px] text-slate-500">Tự động trích xuất hình ảnh nhúng, giữ thứ tự &amp; chạy OCR cho bản scan</span>
+                <input type="file" accept=".docx,.doc,.pdf,.png,.jpg,.jpeg,.webp,.xlsx,.txt" class="hidden" onchange="handleParserFileUpload(event)">
               </label>
             </div>
 
@@ -2997,6 +3985,10 @@ NOTIFY pgrst, 'reload schema';`;
               <label class="block text-xs font-bold text-slate-700">Cách 2: Dán nội dung trực tiếp (hỗ trợ cả * và <u>gạch chân</u>)</label>
               <div id="parserPasteBox" contenteditable="true" data-placeholder="Dán câu hỏi từ Word hoặc gõ vào đây..." class="w-full h-32 p-3 rounded-2xl border border-slate-200 bg-white text-xs overflow-y-auto focus:outline-none focus:ring-2 focus:ring-brand-500 rich-content"></div>
             </div>
+          </div>
+
+          <div id="parserProgress" class="${State.parserProgressText ? '' : 'hidden '}p-3 rounded-xl bg-indigo-50 border border-indigo-200 text-xs font-bold text-brand-700 flex items-center gap-2">
+            <i class="fa-solid fa-spinner fa-spin"></i><span id="parserProgressLabel">${escapeHtml(State.parserProgressText || '')}</span>
           </div>
 
           <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
@@ -3011,36 +4003,65 @@ NOTIFY pgrst, 'reload schema';`;
           </div>
         </div>
 
+        ${extWarnings.length ? `<div class="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs space-y-1">
+          <div class="font-extrabold"><i class="fa-solid fa-triangle-exclamation mr-1"></i>Thông báo trích xuất hình ảnh / OCR:</div>
+          <ul class="list-disc ml-5 space-y-0.5">${extWarnings.map(w => `<li>${escapeHtml(w)}</li>`).join('')}</ul>
+        </div>` : ''}
+
+        ${unassigned.length ? `<div class="p-4 rounded-2xl bg-rose-50 border border-rose-200 space-y-2 text-xs">
+          <div class="font-extrabold text-rose-800"><i class="fa-solid fa-link-slash mr-1"></i>Có ${unassigned.length} hình ảnh chưa tự động gắn vào câu hỏi — vui lòng gắn thủ công:</div>
+          <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-2">
+            ${unassigned.map((im, ui) => `<div class="p-2 rounded-xl bg-white border border-rose-200 flex items-center gap-2">
+              <img src="${escapeHtml(im.url)}" alt="${escapeHtml(im.alt||'')}" data-lb-alt="${escapeHtml(im.alt || 'Hình minh họa')}" data-lb-caption="" onclick="openImageLightboxFromEl(this)" class="w-16 h-12 object-contain rounded border bg-slate-50 cursor-zoom-in flex-shrink-0">
+              <div class="flex-1 min-w-0 space-y-1">
+                <div class="text-[10px] font-bold text-slate-600 truncate">${escapeHtml(im.fileName || im.alt || 'Hình ảnh')}</div>
+                <div class="flex gap-1">
+                  <select id="unassignedTarget${ui}" class="flex-1 px-1.5 py-1 rounded border border-slate-200 text-[10px] bg-white">
+                    ${items.map((_, qi) => `<option value="${qi}">Câu ${qi + 1}</option>`).join('')}
+                  </select>
+                  ${items.length ? `<button type="button" onclick="attachUnassignedImage(${ui})" class="px-2 py-1 rounded bg-brand-600 text-white text-[10px] font-bold">Gắn</button>` : ''}
+                  <button type="button" onclick="State.parserUnassignedImages.splice(${ui},1);renderTeacherPanel();" class="px-1.5 py-1 rounded bg-slate-100 text-rose-600 text-[10px] font-bold">Xóa</button>
+                </div>
+              </div>
+            </div>`).join('')}
+          </div>
+        </div>` : ''}
+
         <!-- Summary KPI -->
         ${items.length ? `
         <div class="grid grid-cols-2 sm:grid-cols-5 gap-3 text-center">
           <div class="bg-white p-3 rounded-2xl border border-slate-200"><div class="text-[11px] text-slate-500 font-semibold">Tổng số câu</div><div class="text-xl font-extrabold text-slate-900">${items.length}</div></div>
           <div class="bg-emerald-50 p-3 rounded-2xl border border-emerald-200"><div class="text-[11px] text-emerald-700 font-semibold">Hợp lệ (Xanh)</div><div class="text-xl font-extrabold text-emerald-700">${countValid}</div></div>
+          <div class="bg-sky-50 p-3 rounded-2xl border border-sky-200"><div class="text-[11px] text-sky-700 font-semibold">Câu có ảnh</div><div class="text-xl font-extrabold text-sky-700">${countWithImg}</div></div>
           <div class="bg-amber-50 p-3 rounded-2xl border border-amber-200"><div class="text-[11px] text-amber-800 font-semibold">Thiếu đáp án (Vàng)</div><div class="text-xl font-extrabold text-amber-700">${countMissing}</div></div>
           <div class="bg-rose-50 p-3 rounded-2xl border border-rose-200"><div class="text-[11px] text-rose-700 font-semibold">Lỗi / Trùng (Đỏ)</div><div class="text-xl font-extrabold text-rose-700">${countErr}</div></div>
-          <div class="bg-slate-100 p-3 rounded-2xl border border-slate-200"><div class="text-[11px] text-slate-600 font-semibold">Chưa phân loại</div><div class="text-xl font-extrabold text-slate-700">${countUn}</div></div>
         </div>
 
         <!-- Review Table -->
         <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-          <div class="p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 bg-slate-50">
-            <h3 class="font-extrabold text-sm text-slate-900">Bảng Kiểm Tra &amp; Chỉnh Sửa Trước Khi Lưu</h3>
-            <div class="flex flex-wrap gap-2">
-              <button type="button" onclick="State.parserItems=[];renderTeacherPanel();" class="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-600">Xóa danh sách</button>
-              <button type="button" onclick="confirmSaveParsedQuestions()" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm"><i class="fa-solid fa-check mr-1"></i>Xác nhận &amp; Lưu ${countValid} câu hợp lệ</button>
+          <div class="p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 bg-slate-50">
+            <h3 class="font-extrabold text-sm text-slate-900">Bảng Kiểm Tra Nội Dung &amp; Hình Ảnh Trước Khi Lưu</h3>
+            <div class="flex flex-wrap items-center gap-3">
+              <label class="flex items-center gap-1.5 text-xs font-semibold text-slate-700 cursor-pointer">
+                <input type="checkbox" ${State.parserReviewedChecked ? 'checked' : ''} onchange="State.parserReviewedChecked=this.checked;document.getElementById('parserPublishBtn').disabled=!this.checked;" class="rounded text-emerald-600">
+                <span>Đã kiểm tra nội dung &amp; hình ảnh</span>
+              </label>
+              <button type="button" onclick="State.parserItems=[];State.parserUnassignedImages=[];State.parserExtractWarnings=[];State.parserReviewedChecked=false;renderTeacherPanel();" class="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-600">Xóa danh sách</button>
+              <button type="button" id="parserPublishBtn" ${State.parserReviewedChecked ? '' : 'disabled'} onclick="confirmSaveParsedQuestions()" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold shadow-sm"><i class="fa-solid fa-check mr-1"></i>Xác nhận &amp; Lưu ${countValid} câu hợp lệ</button>
             </div>
           </div>
           <div class="overflow-x-auto">
-            <table class="w-full text-left text-xs min-w-[920px]">
+            <table class="w-full text-left text-xs min-w-[1040px]">
               <thead class="bg-slate-50 text-slate-500 font-bold border-b border-slate-200">
                 <tr>
                   <th class="p-3 w-12">STT</th>
                   <th class="p-3 w-64">Nội dung câu hỏi</th>
-                  <th class="p-3 w-36">Loại câu hỏi</th>
+                  <th class="p-3 w-48">Hình ảnh</th>
+                  <th class="p-3 w-32">Loại</th>
                   <th class="p-3">Phương án / Phát biểu</th>
-                  <th class="p-3 w-40">Đáp án nhận diện</th>
-                  <th class="p-3 w-40">Trạng thái</th>
-                  <th class="p-3 w-16">Xóa</th>
+                  <th class="p-3 w-32">Đáp án</th>
+                  <th class="p-3 w-36">Trạng thái</th>
+                  <th class="p-3 w-14">Xóa</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-slate-100 align-top">
@@ -3048,7 +4069,47 @@ NOTIFY pgrst, 'reload schema';`;
               </tbody>
             </table>
           </div>
-        </div>` : `<div class="bg-white rounded-2xl border border-slate-200 p-10 text-center text-sm text-slate-500">Tải lên tệp Word/Excel/Text hoặc dán câu hỏi ở trên rồi nhấn <strong>Phân tích nội dung</strong>.</div>`}`;
+        </div>` : `<div class="bg-white rounded-2xl border border-slate-200 p-10 text-center text-sm text-slate-500">Tải lên tệp Word (.docx), PDF, Ảnh scan, Excel/Text hoặc dán câu hỏi ở trên rồi nhấn <strong>Phân tích nội dung</strong>.</div>`}`;
+    }
+
+    function attachUnassignedImage(ui) {
+      const sel = document.getElementById('unassignedTarget' + ui);
+      const qi = Number(sel?.value);
+      const img = State.parserUnassignedImages[ui];
+      const item = State.parserItems[qi];
+      if (!img || !item) return;
+      if (!Array.isArray(item.images)) item.images = [];
+      item.images.push({ ...img, position: 'after_question' });
+      item.imageStatus = 'detected';
+      State.parserUnassignedImages.splice(ui, 1);
+      renderTeacherPanel();
+      showToast(`Đã gắn ảnh vào Câu ${qi + 1}!`);
+    }
+
+    async function addParserRowImage(idx, event) {
+      const files = Array.from(event.target.files || []);
+      const item = State.parserItems[idx];
+      if (!item || !files.length) return;
+      if (!Array.isArray(item.images)) item.images = [];
+      for (const f of files) {
+        try {
+          const prepared = await QuestionImages.measureAndPrepareImage(f, f.name);
+          item.images.push(prepared);
+          item.imageStatus = 'detected';
+        } catch (e) {
+          showToast(e.message, 5000);
+        }
+      }
+      event.target.value = '';
+      renderTeacherPanel();
+    }
+
+    function removeParserRowImage(idx, imgIdx) {
+      const item = State.parserItems[idx];
+      if (!item?.images) return;
+      item.images.splice(imgIdx, 1);
+      item.imageStatus = item.images.length ? 'detected' : 'none';
+      renderTeacherPanel();
     }
 
     function renderParserRow(it, idx) {
@@ -3058,6 +4119,26 @@ NOTIFY pgrst, 'reload schema';`;
         missing_answer: '<span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-bold text-[10px]">! Chưa xác định ĐA</span>',
         unclassified: '<span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200 font-bold text-[10px]">? Chưa phân loại</span>'
       };
+      const imgs = Array.isArray(it.images) ? it.images : [];
+      const imgStatusBadge = imgs.length === 0
+        ? '<span class="text-[10px] font-bold text-slate-400">Không có ảnh</span>'
+        : it.imageStatus === 'needs_review'
+          ? `<span class="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">Có (${imgs.length}) • Cần kiểm tra</span>`
+          : `<span class="px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 border border-sky-200 text-[10px] font-bold">Có (${imgs.length}) • Đã nhận diện</span>`;
+
+      const imagesCell = `<div class="space-y-1.5">
+        <div>${imgStatusBadge}</div>
+        ${imgs.map((im, ii) => `<div class="p-1.5 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
+          <img src="${escapeHtml(im.url)}" alt="${escapeHtml(im.alt||'')}" data-lb-alt="${escapeHtml(im.alt || 'Hình minh họa')}" data-lb-caption="${escapeHtml(im.caption || '')}" onclick="openImageLightboxFromEl(this)" class="w-full h-16 object-contain rounded bg-white border border-slate-100 cursor-zoom-in">
+          <div class="flex items-center gap-1">
+            <select onchange="State.parserItems[${idx}].images[${ii}].position=this.value" class="flex-1 px-1 py-0.5 rounded border border-slate-200 bg-white text-[10px]">
+              ${IMAGE_POSITIONS.map(p => `<option value="${p.value}" ${im.position===p.value?'selected':''}>${p.label}</option>`).join('')}
+            </select>
+            <button type="button" onclick="removeParserRowImage(${idx},${ii})" class="px-1.5 py-0.5 rounded bg-rose-50 text-rose-600 text-[10px] font-bold" title="Xóa ảnh">×</button>
+          </div>
+        </div>`).join('')}
+        <label class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-brand-700 border border-indigo-200 text-[10px] font-bold cursor-pointer"><i class="fa-solid fa-plus"></i>Thêm ảnh<input type="file" multiple accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp" class="hidden" onchange="addParserRowImage(${idx},event)"></label>
+      </div>`;
 
       const optsHtml = it.type === 'multiple_choice'
         ? (it.options || []).map((o, oi) => `<div class="mb-1.5" data-preview-host>
@@ -3095,6 +4176,7 @@ NOTIFY pgrst, 'reload schema';`;
           <div data-preview-box class="${/<|&lt;|\n/.test(it.question || '') ? '' : 'hidden '}mt-1 px-2 py-1 rounded bg-slate-50 border border-slate-200 text-[11px] rich-content">${/<|&lt;|\n/.test(it.question || '') ? renderRichText(it.question) : ''}</div>
           ${(it.warnings||[]).length ? `<div class="text-[10px] text-amber-700 mt-1">${escapeHtml(it.warnings.join(' • '))}</div>` : ''}
         </td>
+        <td class="p-3">${imagesCell}</td>
         <td class="p-3">
           <select onchange="switchParserItemType(${idx},this.value)" class="w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white font-semibold">
             <option value="multiple_choice" ${it.type==='multiple_choice'?'selected':''}>MCQ (A-D)</option>
@@ -3166,12 +4248,36 @@ NOTIFY pgrst, 'reload schema';`;
       const file = event.target.files[0]; if (!file) return;
       const ext = file.name.split('.').pop().toLowerCase();
       const confirmTf = document.getElementById('parserConfirmTf')?.checked;
+      const setProgress = (msg) => {
+        State.parserProgressText = msg;
+        const wrap = document.getElementById('parserProgress');
+        const lbl = document.getElementById('parserProgressLabel');
+        if (wrap) wrap.classList.toggle('hidden', !msg);
+        if (lbl) lbl.textContent = msg;
+      };
       try {
+        if (ext === 'doc') {
+          showToast('Định dạng .doc cũ chưa đọc trực tiếp trên trình duyệt. Vui lòng mở bằng Word và lưu thành .docx hoặc .pdf rồi tải lại!', 7000);
+          event.target.value = '';
+          return;
+        }
+        QuestionParser.lastExtractWarnings = [];
+        QuestionParser.lastUnassignedImages = [];
+        State.parserReviewedChecked = false;
         if (ext === 'docx') {
+          setProgress(`Đang đọc văn bản và trích xuất hình ảnh nhúng từ ${file.name}...`);
           const buf = await file.arrayBuffer();
           const richLines = await QuestionParser.parseDocxBuffer(buf);
           State.parserItems = QuestionParser.parseRichLines(richLines, { confirmTfConvention: confirmTf });
+        } else if (ext === 'pdf') {
+          const buf = await file.arrayBuffer();
+          const richLines = await QuestionParser.parsePdfBuffer(buf, setProgress);
+          State.parserItems = QuestionParser.parseRichLines(richLines, { confirmTfConvention: confirmTf });
+        } else if (['png', 'jpg', 'jpeg', 'webp'].includes(ext)) {
+          const richLines = await QuestionParser.parseImageFile(file, setProgress);
+          State.parserItems = QuestionParser.parseRichLines(richLines, { confirmTfConvention: confirmTf });
         } else if (ext === 'xlsx') {
+          setProgress(`Đang đọc file Excel ${file.name}...`);
           const buf = await file.arrayBuffer();
           const res = QuestionParser.parseXlsxBuffer(buf);
           State.parserItems = res.mode === 'tabular' ? res.items : QuestionParser.parseRichLines(res.richLines, { confirmTfConvention: confirmTf });
@@ -3179,10 +4285,15 @@ NOTIFY pgrst, 'reload schema';`;
           const txt = await file.text();
           State.parserItems = QuestionParser.parseRichLines(QuestionParser.plainTextToRichLines(txt), { confirmTfConvention: confirmTf });
         }
+        State.parserUnassignedImages = QuestionParser.lastUnassignedImages || [];
+        State.parserExtractWarnings = QuestionParser.lastExtractWarnings || [];
+        setProgress('');
         renderTeacherPanel();
-        showToast(`Đã phân tích ${State.parserItems.length} câu hỏi từ ${file.name}!`);
+        const totalImgs = State.parserItems.reduce((sum, it) => sum + ((it.images || []).length), 0) + State.parserUnassignedImages.length;
+        showToast(`Đã phân tích ${State.parserItems.length} câu hỏi${totalImgs ? ` và trích xuất ${totalImgs} hình ảnh` : ''} từ ${file.name}!`, 4500);
       } catch (e) {
-        showToast('Lỗi đọc tệp: ' + e.message);
+        setProgress('');
+        showToast('Lỗi đọc tệp: ' + e.message, 6000);
       }
       event.target.value = '';
     }
@@ -3190,13 +4301,31 @@ NOTIFY pgrst, 'reload schema';`;
     async function confirmSaveParsedQuestions() {
       const valid = (State.parserItems || []).filter(x => x.status === 'valid');
       if (!valid.length) return showToast('Chưa có câu hỏi hợp lệ (màu xanh) để lưu!');
+      if (!State.parserReviewedChecked) return showToast('Vui lòng tích xác nhận đã kiểm tra nội dung & hình ảnh trước khi lưu!');
+      if ((State.parserUnassignedImages || []).length > 0 && !confirm(`Vẫn còn ${State.parserUnassignedImages.length} hình ảnh chưa gắn vào câu hỏi. Tiếp tục lưu các câu đã kiểm tra?`)) return;
+
+      const btn = document.getElementById('parserPublishBtn');
+      if (btn) { btn.disabled = true; btn.textContent = 'Đang tải ảnh & lưu Cloud...'; }
 
       const list = Store.getQuestions();
       let maxId = Math.max(0, ...list.map(x => Number(x.id) || 0));
       const newIds = [];
+      const examBucketId = State.parserTargetQuizContext?.editId || State.parserTargetQuizContext?.moduleCode || 'bank';
+      let imgOk = 0, imgFail = 0;
 
       for (const it of valid) {
         maxId++;
+        const finalImages = [];
+        for (const im of (it.images || [])) {
+          if (im._pendingUpload || im.blob || String(im.url || '').startsWith('data:image/')) {
+            const up = await Cloud.uploadQuestionImage(im, examBucketId, maxId);
+            if (up.ok) { imgOk++; finalImages.push(up.image); }
+            else { imgFail++; finalImages.push({ ...im, blob: undefined, _pendingUpload: true }); }
+          } else {
+            finalImages.push({ ...im, blob: undefined });
+          }
+        }
+        const primaryUrl = finalImages[0]?.url && /^https?:\/\//i.test(finalImages[0].url) ? finalImages[0].url : '';
         let rec;
         if (it.type === 'multiple_choice') {
           const ci = ['A','B','C','D'].indexOf(it.correctAnswer);
@@ -3204,6 +4333,7 @@ NOTIFY pgrst, 'reload schema';`;
             id: maxId, part: 1, type: 'MCQ', level: 'Thông hiểu',
             moduleType: State.parserTargetQuizContext?.moduleCode || 'LESSON',
             lessonId: 'bai-7-html', topicId: 'topic-f',
+            imageUrl: primaryUrl, images: finalImages,
             prompt: it.question,
             options: it.options.map(o => `${o.key}. ${o.text}`),
             correctIndex: ci >= 0 ? ci : 0,
@@ -3214,6 +4344,7 @@ NOTIFY pgrst, 'reload schema';`;
             id: maxId, part: 2, type: 'TF', level: 'Thông hiểu',
             moduleType: State.parserTargetQuizContext?.moduleCode || 'LESSON',
             lessonId: 'bai-7-html', topicId: 'topic-f',
+            imageUrl: primaryUrl, images: finalImages,
             prompt: it.question,
             contextTitle: '', contextDesc: '',
             options: [], correctIndex: null, explanation: '',
@@ -3226,17 +4357,24 @@ NOTIFY pgrst, 'reload schema';`;
       }
       Store.saveQuestions(list);
       State.parserItems = [];
+      State.parserUnassignedImages = [];
+      State.parserExtractWarnings = [];
+      State.parserReviewedChecked = false;
+
+      const imgMsg = (imgOk || imgFail)
+        ? ` • Ảnh lên Cloud: ${imgOk} thành công${imgFail ? `, ${imgFail} chưa tải lên (${Cloud.lastImageError})` : ''}`
+        : '';
 
       if (State.parserTargetQuizContext) {
         const ctx = State.parserTargetQuizContext;
         State.parserTargetQuizContext = null;
-        showToast(`Đã lưu ${newIds.length} câu vào ngân hàng & mở lại Tạo bộ đề!`);
+        showToast(`Đã lưu ${newIds.length} câu${imgMsg} & mở lại Tạo bộ đề!`, imgFail ? 7000 : 3500);
         State.teacherSection = ctx.moduleCode === 'PERIODIC' ? 'mod_periodic' : ctx.moduleCode === 'TOPIC' ? 'mod_topic' : ctx.moduleCode === 'GRADUATION' ? 'mod_grad' : 'mod_lesson';
         renderTeacherNav();
         renderTeacherPanel();
         openQuizModal(ctx.moduleCode, ctx.editId, newIds);
       } else {
-        showToast(`Đã lưu ${newIds.length} câu hỏi hợp lệ vào Ngân hàng câu hỏi!`);
+        showToast(`Đã lưu ${newIds.length} câu hỏi hợp lệ vào Ngân hàng${imgMsg}!`, imgFail ? 7000 : 3500);
         State.teacherSection = 'questions';
         renderTeacherNav();
         renderTeacherPanel();

@@ -205,12 +205,18 @@
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 class="text-xl font-extrabold text-slate-900">Lịch Sử &amp; Tiến Bộ Học Tập</h2>
-          <p class="text-xs text-slate-500">Các lượt làm bài gần đây được lưu trên thiết bị và đồng bộ với Supabase Cloud</p>
+          <p class="text-xs text-slate-500">Dữ liệu lấy trực tiếp từ Supabase Cloud (trình duyệt chỉ lưu đệm &amp; bài chờ đồng bộ khi mất mạng)</p>
         </div>
-        <button type="button" onclick="navigateTo('home')" class="px-4 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50">
-          <i class="fa-solid fa-arrow-left mr-1"></i> Về trang chủ
-        </button>
+        <div class="flex flex-wrap gap-2">
+          <button type="button" onclick="refreshStudentHistoryFromCloud()" class="px-4 py-2 rounded-xl bg-indigo-50 border border-indigo-200 text-xs font-bold text-brand-700 hover:bg-indigo-100">
+            <i class="fa-solid fa-rotate mr-1"></i> Tải lại từ Cloud
+          </button>
+          <button type="button" onclick="navigateTo('home')" class="px-4 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50">
+            <i class="fa-solid fa-arrow-left mr-1"></i> Về trang chủ
+          </button>
+        </div>
       </div>
+      <div id="studentHistoryStatus"></div>
       <div id="studentHistoryContent" class="bg-white rounded-2xl border border-slate-200 overflow-x-auto shadow-sm"></div>
     </section>
 
@@ -502,6 +508,7 @@
       CLASSES: 'quizsmart_v2_classes',
       ROOMS: 'quizsmart_rooms_v2',
       ATTEMPTS: 'quiz_smart_attempts_v1',
+      PENDING_ATTEMPTS: 'quiz_smart_pending_attempts_v1',
       TEACHER_PASS: 'quizsmart_v2_teacher_pass',
       DRAFT: 'quizsmart_v2_active_draft'
     };
@@ -1588,6 +1595,8 @@ NOTIFY pgrst, 'reload schema';`;
     };
 
     const Store = {
+      _memAttempts: null,
+      _memRooms: null,
       getQuestions() { const q = readJson(STORAGE.QUESTIONS, null); return Array.isArray(q) && q.length ? q : SEED_QUESTIONS; },
       saveQuestions(list) { writeJson(STORAGE.QUESTIONS, list); },
       getQuizzes() { const q = readJson(STORAGE.QUIZZES, null); return Array.isArray(q) && q.length ? q : SEED_QUIZZES; },
@@ -1600,10 +1609,89 @@ NOTIFY pgrst, 'reload schema';`;
       saveTopics(list) { writeJson(STORAGE.TOPICS, list); },
       getClasses() { const c = readJson(STORAGE.CLASSES, null); return Array.isArray(c) && c.length ? c : SEED_CLASSES; },
       saveClasses(list) { writeJson(STORAGE.CLASSES, list); },
-      getRooms() { return readJson(STORAGE.ROOMS, []); },
-      saveRooms(list) { writeJson(STORAGE.ROOMS, list); },
-      getAttempts() { return readJson(STORAGE.ATTEMPTS, []); },
-      saveAttempts(list) { writeJson(STORAGE.ATTEMPTS, list); }
+      getRooms() {
+        if (Array.isArray(this._memRooms)) return this._memRooms;
+        const r = readJson(STORAGE.ROOMS, []);
+        this._memRooms = Array.isArray(r) ? r : [];
+        return this._memRooms;
+      },
+      saveRooms(list) {
+        const arr = Array.isArray(list) ? list : [];
+        this._memRooms = arr;
+        writeJson(STORAGE.ROOMS, arr);
+      },
+      // Hàng đợi bài nộp CHỜ ĐỒNG BỘ tách riêng để không bao giờ bị mất khi cache điểm lớn vượt 5MB localStorage
+      getPendingAttempts() {
+        const dedicated = readJson(STORAGE.PENDING_ATTEMPTS, null);
+        const list = Array.isArray(dedicated) ? dedicated.filter(x => x && x.attemptId) : [];
+        // Tương thích ngược: gom thêm bản ghi _pending từ STORAGE.ATTEMPTS cũ nếu có
+        const legacyRaw = readJson(STORAGE.ATTEMPTS, []);
+        if (Array.isArray(legacyRaw)) {
+          const seen = new Set(list.map(x => x.attemptId));
+          for (const a of legacyRaw) {
+            if (a && a._pending && a.attemptId && !seen.has(a.attemptId)) {
+              list.push(a);
+              seen.add(a.attemptId);
+            }
+          }
+        }
+        return list;
+      },
+      savePendingAttempts(list) {
+        const clean = Array.isArray(list) ? list.filter(x => x && x.attemptId && x._pending) : [];
+        writeJson(STORAGE.PENDING_ATTEMPTS, clean);
+      },
+      upsertPendingAttempt(attempt) {
+        if (!attempt || !attempt.attemptId) return;
+        const pending = this.getPendingAttempts().filter(x => x.attemptId !== attempt.attemptId);
+        pending.unshift({ ...attempt, _pending: true });
+        this.savePendingAttempts(pending);
+      },
+      removePendingAttempt(attemptId) {
+        if (!attemptId) return;
+        const pending = this.getPendingAttempts().filter(x => x.attemptId !== attemptId);
+        this.savePendingAttempts(pending);
+      },
+      compactAttemptForCache(a) {
+        if (!a || a._pending) return a;
+        // Giữ đầy đủ điểm và siêu dữ liệu báo cáo trong cache localStorage; loại bỏ questions nặng đã nằm trên Supabase
+        const sd = a.sessionData ? {
+          quizId: a.sessionData.quizId || a.quizId || null,
+          quizTitle: a.sessionData.quizTitle || a.quizTitle || null,
+          moduleType: a.sessionData.moduleType || a.moduleType || 'LESSON',
+          roomId: a.sessionData.roomId || a.roomId || null,
+          roomCode: a.sessionData.roomCode || a.roomCode || null,
+          startTime: a.sessionData.startTime || null
+        } : null;
+        return { ...a, sessionData: sd };
+      },
+      getAttempts() {
+        if (Array.isArray(this._memAttempts)) return this._memAttempts;
+        const cached = readJson(STORAGE.ATTEMPTS, []);
+        const pending = this.getPendingAttempts();
+        const pendingIds = new Set(pending.map(x => x.attemptId));
+        const rest = Array.isArray(cached) ? cached.filter(x => x && x.attemptId && !pendingIds.has(x.attemptId)) : [];
+        const merged = [...pending, ...rest].sort((a, b) => Number(b.submittedAt || 0) - Number(a.submittedAt || 0));
+        this._memAttempts = merged;
+        return merged;
+      },
+      saveAttempts(list) {
+        const arr = Array.isArray(list) ? list.filter(x => x && x.attemptId) : [];
+        this._memAttempts = arr;
+        // Lưu đầy đủ các bài _pending vào khóa riêng trước để bảo vệ dữ liệu chờ đồng bộ
+        const pendingOnly = arr.filter(x => x._pending);
+        this.savePendingAttempts(pendingOnly);
+        // Bộ nhớ đệm synced chỉ lưu dữ liệu nhẹ, tránh QuotaExceededError khi bảng điểm lớn
+        const compactCache = arr.slice(0, 1500).map(x => this.compactAttemptForCache(x));
+        try {
+          localStorage.setItem(STORAGE.ATTEMPTS, JSON.stringify(compactCache));
+        } catch (e) {
+          // Nếu trình duyệt chặn hoặc hết quota localStorage, dữ liệu đầy đủ vẫn giữ trong _memAttempts & Supabase Cloud
+          try {
+            localStorage.setItem(STORAGE.ATTEMPTS, JSON.stringify(compactCache.slice(0, 200)));
+          } catch (e2) {}
+        }
+      }
     };
 
     // ================= SUPABASE CLOUD SERVICE =================
@@ -1621,17 +1709,30 @@ NOTIFY pgrst, 'reload schema';`;
       lastWriteError: '',
       lastErrorAt: '',
       lastSuccessfulSyncAt: '',
+      lastPullAt: '',
+      lastRemoteAttemptCount: 0,
+      attemptsLoadedFromCloud: false,
+      attemptsLoading: false,
+      configSource: 'none', // 'env' | 'api' | 'local' | 'none'
+      canonicalUrl: '',
+      configMismatchWarning: '',
       emptyRemoteWarning: false,
       missingQuizCols: [],
+      _initPromise: null,
       _pullAttemptsInFlight: null,
       _pullAttemptsTimer: null,
       _syncInFlight: null,
       _reconnectTimer: null,
       _reconnectAttempt: 0,
+      _pollTimer: null,
       _eventsBound: false,
 
       getProjectRef() {
         try { return new URL(this.url).hostname; } catch (e) { return this.url || ''; }
+      },
+
+      isBrowserOffline() {
+        return typeof navigator !== 'undefined' && navigator.onLine === false;
       },
 
       cleanUrl(raw) {
@@ -1653,43 +1754,120 @@ NOTIFY pgrst, 'reload schema';`;
             this.reconnectSafely('network_online');
           }
         });
+        if (typeof document !== 'undefined' && document.addEventListener) {
+          document.addEventListener('visibilitychange', () => {
+            if (!document.hidden && this.client) {
+              this.refreshActiveViewData(false);
+              if (Store.getPendingAttempts().length > 0) this.syncPendingAttempts();
+            }
+          });
+        }
+      },
+
+      // Tự động làm mới dữ liệu định kỳ khi ở trang giáo viên/báo cáo/lịch sử (phòng hờ WebSocket Realtime bị chặn ở phòng máy)
+      startPolling(intervalMs = 20000) {
+        if (this._pollTimer) return;
+        this._pollTimer = setInterval(() => {
+          if (typeof document !== 'undefined' && document.hidden) return;
+          if (!this.client || this.isBrowserOffline()) return;
+          const activeTeacher = !document.getElementById('view-teacher')?.classList.contains('hidden');
+          const activeHistory = !document.getElementById('view-history')?.classList.contains('hidden');
+          if (activeTeacher && ['overview', 'rooms', 'reports'].includes(State.teacherSection)) {
+            this.pullAttempts().then(() => {
+              if (!document.getElementById('view-teacher')?.classList.contains('hidden')) renderTeacherPanel(true);
+            });
+          } else if (activeHistory) {
+            this.pullAttempts().then(() => {
+              if (!document.getElementById('view-history')?.classList.contains('hidden')) renderStudentHistory();
+            });
+          }
+          if (Store.getPendingAttempts().length > 0) {
+            this.syncPendingAttempts();
+          }
+        }, intervalMs);
+      },
+
+      stopPolling() {
+        if (this._pollTimer) {
+          clearInterval(this._pollTimer);
+          this._pollTimer = null;
+        }
+      },
+
+      async refreshActiveViewData(forceRender = true) {
+        if (!this.client && this.url && this.anonKey) {
+          this.ensureClient(this.url, this.anonKey);
+        }
+        if (!this.client) return;
+        const activeTeacher = !document.getElementById('view-teacher')?.classList.contains('hidden');
+        const activeHistory = !document.getElementById('view-history')?.classList.contains('hidden');
+        if (activeTeacher && ['overview', 'rooms', 'reports'].includes(State.teacherSection)) {
+          await Promise.all([this.pullRooms(), this.pullAttempts()]);
+          if (forceRender && !document.getElementById('view-teacher')?.classList.contains('hidden')) renderTeacherPanel(true);
+        } else if (activeHistory) {
+          await this.pullAttempts();
+          if (forceRender && !document.getElementById('view-history')?.classList.contains('hidden')) renderStudentHistory();
+        }
       },
 
       async init() {
-        this.bindNetworkEvents();
-        this.setStatus('checking', 'Đang kiểm tra kết nối Supabase...');
-        // 1. Build-time env
-        if (window.SUPABASE_ENV?.url && window.SUPABASE_ENV?.anonKey) {
-          this.url = this.cleanUrl(window.SUPABASE_ENV.url);
-          this.anonKey = window.SUPABASE_ENV.anonKey.trim();
-        }
-        // 2. Local config (preserves existing teacher-configured connection)
-        if (!this.url || !this.anonKey) {
-          const saved = readJson(STORAGE.SUPA, null);
-          if (saved?.url && saved?.anonKey) {
-            this.url = this.cleanUrl(saved.url);
-            this.anonKey = saved.anonKey.trim();
-          }
-        }
-        // 3. Vercel /api/config
-        if (!this.url || !this.anonKey) {
-          try {
-            const res = await fetch('/api/config');
-            if (res.ok) {
-              const cfg = await res.json();
-              if (cfg.configured && cfg.supabaseUrl && cfg.supabaseAnonKey) {
-                this.url = this.cleanUrl(cfg.supabaseUrl);
-                this.anonKey = cfg.supabaseAnonKey.trim();
-              }
-            }
-          } catch (e) {}
-        }
+        if (this._initPromise) return this._initPromise;
+        this._initPromise = (async () => {
+          this.bindNetworkEvents();
+          this.setStatus('checking', 'Đang kiểm tra kết nối Supabase...');
+          this.configSource = 'none';
+          this.configMismatchWarning = '';
+          this.canonicalUrl = '';
 
-        if (!this.url || !this.anonKey || !window.supabase?.createClient) {
-          this.setStatus('unconfigured', 'Chưa cấu hình Supabase Cloud');
-          return false;
-        }
-        return this.connect(this.url, this.anonKey, false);
+          const savedLocal = readJson(STORAGE.SUPA, null);
+          const localUrl = savedLocal?.url ? this.cleanUrl(savedLocal.url) : '';
+          const localKey = savedLocal?.anonKey ? String(savedLocal.anonKey).trim() : '';
+
+          // 1. Ưu tiên cấu hình build-time (đồng nhất trên MỌI thiết bị)
+          if (window.SUPABASE_ENV?.url && window.SUPABASE_ENV?.anonKey) {
+            this.url = this.cleanUrl(window.SUPABASE_ENV.url);
+            this.anonKey = String(window.SUPABASE_ENV.anonKey).trim();
+            this.configSource = 'env';
+            this.canonicalUrl = this.url;
+          }
+
+          // 2. Ưu tiên cấu hình server /api/config (đồng nhất trên MỌI thiết bị khi chưa có build-time env)
+          if (!this.url || !this.anonKey) {
+            try {
+              const res = await fetch('/api/config', { cache: 'no-store' });
+              if (res.ok) {
+                const cfg = await res.json();
+                if (cfg.configured && cfg.supabaseUrl && cfg.supabaseAnonKey) {
+                  this.url = this.cleanUrl(cfg.supabaseUrl);
+                  this.anonKey = String(cfg.supabaseAnonKey).trim();
+                  this.configSource = 'api';
+                  this.canonicalUrl = this.url;
+                }
+              }
+            } catch (e) {}
+          }
+
+          // Phát hiện nếu localStorage cũ đang lưu nhầm 1 project Supabase khác với cấu hình chung của hệ thống
+          if (this.canonicalUrl && localUrl && localUrl !== this.canonicalUrl) {
+            this.configMismatchWarning = `Trình duyệt này từng lưu cấu hình project cũ (${this.cleanUrl(localUrl)}). Hệ thống đã tự chuyển về project chung (${this.canonicalUrl}) để đồng bộ giữa các thiết bị.`;
+          }
+
+          // 3. Chỉ dùng cấu hình trong localStorage nếu cả env và /api/config đều chưa cấu hình
+          if ((!this.url || !this.anonKey) && localUrl && localKey) {
+            this.url = localUrl;
+            this.anonKey = localKey;
+            this.configSource = 'local';
+          }
+
+          if (!this.url || !this.anonKey || !window.supabase?.createClient) {
+            this.setStatus('unconfigured', 'Chưa cấu hình Supabase Cloud');
+            return false;
+          }
+          const ok = await this.connect(this.url, this.anonKey, false);
+          this.startPolling(20000);
+          return ok;
+        })().finally(() => { this._initPromise = null; });
+        return this._initPromise;
       },
 
       ensureClient(url, anonKey) {
@@ -1697,7 +1875,6 @@ NOTIFY pgrst, 'reload schema';`;
         const cleanK = String(anonKey || '').trim();
         const key = `${cleanU}|${cleanK}`;
         if (this.client && this.clientKey === key) return this.client;
-        // Clean up old channel ONLY when switching project URL/key
         if (this.channel && this.client) {
           try { this.client.removeChannel?.(this.channel); } catch (e) {}
           this.channel = null;
@@ -1733,7 +1910,8 @@ NOTIFY pgrst, 'reload schema';`;
         this._reconnectAttempt++;
         this._reconnectTimer = setTimeout(async () => {
           this._reconnectTimer = null;
-          if (!this.online || this.state === 'read_error') {
+          // SỬA LỖI: Thử lại cả khi state === 'write_error' hoặc còn bài nộp _pending chờ đồng bộ!
+          if (this.state !== 'connected' || Store.getPendingAttempts().length > 0) {
             await this.reconnectSafely('backoff_retry');
           }
         }, delayMs);
@@ -1763,9 +1941,12 @@ NOTIFY pgrst, 'reload schema';`;
         this.lastReadError = '';
         this.setStatus('connected', `Supabase Cloud: Đã kết nối (${this.getProjectRef()})`);
         this.subscribeRealtime();
-        // Thứ tự an toàn khi kết nối lại: lấy dữ liệu hiện có trước, sau đó chỉ đẩy các bản ghi _pending chưa tồn tại trên Cloud
+        // Thứ tự an toàn khi kết nối lại: lấy dữ liệu hiện có trước, sau đó chỉ gửi các bản ghi _pending chưa tồn tại trên Cloud
         await this.pullAll();
-        await this.syncPendingAttempts();
+        const syncRes = await this.syncPendingAttempts();
+        if (syncRes && syncRes.failed > 0) {
+          this.scheduleReconnect();
+        }
         return true;
       },
 
@@ -1781,20 +1962,31 @@ NOTIFY pgrst, 'reload schema';`;
           const client = this.ensureClient(cleanU, cleanK);
           const chk = await this.checkConnection(client);
           if (!chk.ok) {
-            // KHÔNG gán this.client = null khi lỗi mạng tạm thời — tránh đứt kết nối/realtime khi phòng máy chập chờn
             this.lastReadError = chk.error;
             this.lastErrorAt = new Date().toISOString();
             this.setStatus(chk.kind === 'read_error' ? 'read_error' : 'offline', chk.error);
             this.scheduleReconnect();
             return false;
           }
-          if (persist) writeJson(STORAGE.SUPA, { url: cleanU, anonKey: cleanK });
+          if (persist) {
+            writeJson(STORAGE.SUPA, { url: cleanU, anonKey: cleanK });
+            if (this.canonicalUrl && cleanU !== this.canonicalUrl) {
+              this.configMismatchWarning = `Bạn vừa lưu cấu hình thủ công (${cleanU}) khác với cấu hình chung của hệ thống (${this.canonicalUrl}). Các thiết bị khác vẫn dùng cấu hình chung.`;
+            } else {
+              this.configMismatchWarning = '';
+            }
+            if (!this.canonicalUrl) this.configSource = 'local';
+          }
           this.clearReconnectTimer();
           this.lastReadError = '';
           this.setStatus('connected', `Supabase Cloud: Đã kết nối (${this.getProjectRef()})`);
           this.subscribeRealtime();
+          this.startPolling(20000);
           await this.pullAll();
-          await this.syncPendingAttempts();
+          const syncRes = await this.syncPendingAttempts();
+          if (syncRes && syncRes.failed > 0) {
+            this.scheduleReconnect();
+          }
           return true;
         } catch (e) {
           this.lastReadError = e.message || String(e);
@@ -1811,7 +2003,8 @@ NOTIFY pgrst, 'reload schema';`;
           ? (statusOrOnline ? 'connected' : 'offline')
           : String(statusOrOnline || 'offline');
         this.state = st;
-        this.online = (st === 'connected' || st === 'read_error' || st === 'write_error');
+        // Giữ online=true khi đang 'checking' nếu đã có client và trình duyệt có mạng để không chặn oan lệnh gửi/đọc thực tế
+        this.online = (st === 'connected' || st === 'read_error' || st === 'write_error' || (st === 'checking' && Boolean(this.client) && !this.isBrowserOffline()));
         const badge = document.getElementById('cloudStatusBadge');
         if (!badge) return;
         const map = {
@@ -1973,11 +2166,15 @@ NOTIFY pgrst, 'reload schema';`;
         };
       },
 
-      // Tải phân trang toàn bộ student_attempts (không mất bản ghi quá 1.000 dòng, không xóa cache cũ nếu remote lỗi/rỗng bất thường)
+      // Tải phân trang toàn bộ student_attempts trực tiếp từ Supabase (không chặn khi state=checking, giữ dữ liệu cũ nếu lỗi/rỗng bất thường)
       async pullAttempts() {
-        if (!this.client || !this.online) return Store.getAttempts();
+        if (!this.client && this.url && this.anonKey) {
+          this.ensureClient(this.url, this.anonKey);
+        }
+        if (!this.client || this.isBrowserOffline()) return Store.getAttempts();
         if (this._pullAttemptsInFlight) return this._pullAttemptsInFlight;
 
+        this.attemptsLoading = true;
         this._pullAttemptsInFlight = (async () => {
           const PAGE_SIZE = 1000;
           const allRows = [];
@@ -2000,26 +2197,35 @@ NOTIFY pgrst, 'reload schema';`;
             }
 
             const localBefore = Store.getAttempts();
-            // BẢO VỆ DỮ LIỆU: Nếu máy đang có điểm nhưng Supabase đột ngột trả về 0 dòng,
-            // tuyệt đối KHÔNG ghi đè xóa sạch bộ nhớ cục bộ!
-            if (allRows.length === 0 && localBefore.length > 0) {
+            const syncedLocalBefore = localBefore.filter(x => !x._pending);
+            // BẢO VỆ DỮ LIỆU: Nếu máy đang có điểm ĐÃ TỪNG ĐỒNG BỘ mà Supabase đột ngột trả về 0 dòng,
+            // tuyệt đối KHÔNG ghi đè xóa sạch bộ nhớ đang hiển thị!
+            if (allRows.length === 0 && syncedLocalBefore.length > 0) {
               this.emptyRemoteWarning = true;
-              this.lastReadError = `Supabase trả về 0 bài nộp nhưng bộ nhớ máy đang có ${localBefore.length} bài. Đã giữ nguyên dữ liệu cũ để kiểm tra quyền RLS hoặc đúng Project URL.`;
+              this.lastReadError = `Supabase trả về 0 bài nộp nhưng bộ nhớ hiện có ${syncedLocalBefore.length} bài đã từng đồng bộ. Đã giữ nguyên dữ liệu cũ để kiểm tra quyền RLS hoặc đúng Project URL.`;
               this.lastErrorAt = new Date().toISOString();
               this.setStatus('read_error', this.lastReadError);
               return localBefore;
             }
 
             this.emptyRemoteWarning = false;
+            this.lastRemoteAttemptCount = allRows.length;
+            this.attemptsLoadedFromCloud = true;
+            this.lastPullAt = new Date().toISOString();
+
             const mapped = allRows.map(r => this.mapAttemptFromRow(r));
             const remoteIds = new Set(mapped.map(x => x.attemptId));
-            // Giữ lại toàn bộ bản ghi _pending chưa được Supabase xác nhận
-            const pending = Store.getAttempts().filter(x => x._pending && !remoteIds.has(x.attemptId));
-            const merged = [...pending, ...mapped].sort((a, b) => Number(b.submittedAt || 0) - Number(a.submittedAt || 0));
+            // Xóa khỏi hàng đợi chờ CHỈ những bản ghi đã xác nhận tồn tại trên Supabase
+            const pendingAll = Store.getPendingAttempts();
+            const remainingPending = pendingAll.filter(x => !remoteIds.has(x.attemptId));
+            if (remainingPending.length !== pendingAll.length) {
+              Store.savePendingAttempts(remainingPending);
+            }
+            const merged = [...remainingPending, ...mapped].sort((a, b) => Number(b.submittedAt || 0) - Number(a.submittedAt || 0));
             Store.saveAttempts(merged);
             this.lastReadError = '';
-            this.lastSuccessfulSyncAt = new Date().toISOString();
-            if (!this.lastWriteError && this.state === 'read_error') {
+            this.lastSuccessfulSyncAt = this.lastPullAt;
+            if (!this.lastWriteError && (this.state === 'read_error' || this.state === 'checking')) {
               this.setStatus('connected', `Supabase Cloud: Đã kết nối (${this.getProjectRef()})`);
             }
             return merged;
@@ -2029,6 +2235,7 @@ NOTIFY pgrst, 'reload schema';`;
             this.setStatus('read_error', this.lastReadError);
             return Store.getAttempts();
           } finally {
+            this.attemptsLoading = false;
             this._pullAttemptsInFlight = null;
           }
         })();
@@ -2751,10 +2958,13 @@ NOTIFY pgrst, 'reload schema';`;
           cur[idx] = { ...cur[idx], ...patch };
         }
         Store.saveAttempts(cur);
+        if (patch && patch._pending === false) {
+          Store.removePendingAttempt(attemptId);
+        }
       },
 
       async saveStudentAnswerDetails(attempt) {
-        if (!this.client || !this.online || !Array.isArray(attempt.perQuestionResults) || !attempt.perQuestionResults.length) return;
+        if (!this.client || this.isBrowserOffline() || !Array.isArray(attempt.perQuestionResults) || !attempt.perQuestionResults.length) return;
         try {
           const rows = attempt.perQuestionResults.map(r => ({
             id: `${attempt.attemptId}_q${r.questionId}`,
@@ -2768,25 +2978,39 @@ NOTIFY pgrst, 'reload schema';`;
             max_score: Number(r.max || 0),
             is_correct: Boolean(r.isCorrect)
           }));
-          await this.client.from('student_answers').upsert(rows, { onConflict: 'id' });
+          // Dùng ignoreDuplicates: true để không ghi đè đáp án cũ và không cần quyền UPDATE RLS trên student_answers
+          const { error } = await this.client.from('student_answers').upsert(rows, { onConflict: 'id', ignoreDuplicates: true });
+          if (error) console.warn('[Quiz Smart] student_answers detail sync warning:', error);
         } catch (e) {
           console.warn('[Quiz Smart] student_answers detail sync warning:', e);
         }
       },
 
-      // Lưu điểm idempotent, có xác nhận thực tế từ Supabase, KHÔNG xóa dữ liệu cũ, KHÔNG ghi đè danh sách cục bộ bằng snapshot cũ
+      // Lưu điểm TẬP TRUNG lên Supabase: INSERT trước (không ghi đè điểm cũ, hoạt động cả khi RLS chỉ cho INSERT+SELECT),
+      // tự xử lý 23505 (đã tồn tại), xác nhận dòng thực sự có trên Supabase mới xóa khỏi hàng đợi chờ đồng bộ.
       async saveAttempt(attempt) {
         if (!attempt || !attempt.attemptId) return { ok: false, error: 'Thiếu mã định danh lượt làm bài (attemptId).' };
         const rec = { ...attempt, _pending: true, _lastSyncError: '', _lastSyncAttemptAt: new Date().toISOString() };
+        Store.upsertPendingAttempt(rec);
         const curList = Store.getAttempts().filter(x => x.attemptId !== attempt.attemptId);
         curList.unshift(rec);
         Store.saveAttempts(curList);
 
-        if (!this.client || !this.online) {
-          const msg = 'Mất kết nối Supabase Cloud — kết quả đã lưu tạm trên máy và sẽ tự đồng bộ khi có mạng.';
+        // Nếu cấu hình chưa khởi tạo xong khi học sinh nộp bài nhanh, chủ động init 1 lần
+        if (!this.client && (!this.url || !this.anonKey)) {
+          try { await this.init(); } catch (e) {}
+        } else if (!this.client && this.url && this.anonKey && window.supabase?.createClient) {
+          this.ensureClient(this.url, this.anonKey);
+        }
+
+        if (!this.client || this.isBrowserOffline()) {
+          const msg = this.isBrowserOffline()
+            ? 'Trình duyệt mất kết nối Internet — bài nộp đang ở trạng thái CHỜ ĐỒNG BỘ trên máy.'
+            : 'Chưa kết nối được Supabase Cloud — bài nộp đang ở trạng thái CHỜ ĐỒNG BỘ trên máy.';
           this.lastWriteError = msg;
           this.lastErrorAt = new Date().toISOString();
           this.updateLocalAttemptRecord(attempt.attemptId, { _pending: true, _lastSyncError: msg });
+          if (this.url && this.anonKey) this.scheduleReconnect();
           return { ok: false, error: msg };
         }
 
@@ -2794,14 +3018,25 @@ NOTIFY pgrst, 'reload schema';`;
           const payload = this.buildAttemptRow(rec, true);
           let lastErr = null;
           let confirmedRow = null;
+          let alreadyExists = false;
+
           for (let tries = 0; tries < 8; tries++) {
-            const q = this.client.from('student_attempts').upsert(payload, { onConflict: 'id' });
-            const resp = (q && typeof q.select === 'function')
-              ? await q.select('id').maybeSingle()
-              : await q;
+            const canInsert = typeof this.client.from('student_attempts').insert === 'function';
+            const baseQuery = canInsert
+              ? this.client.from('student_attempts').insert(payload)
+              : this.client.from('student_attempts').upsert(payload, { onConflict: 'id', ignoreDuplicates: true });
+            const resp = (baseQuery && typeof baseQuery.select === 'function')
+              ? await baseQuery.select('id').maybeSingle()
+              : await baseQuery;
             const error = resp?.error || null;
             if (!error) {
               confirmedRow = resp?.data || null;
+              lastErr = null;
+              break;
+            }
+            // Mã lỗi 23505 = bản ghi có attemptId này đã tồn tại trên Supabase -> kiểm tra xác nhận, KHÔNG ghi đè
+            if (error.code === '23505' || /duplicate key|already exists/i.test(error.message || '')) {
+              alreadyExists = true;
               lastErr = null;
               break;
             }
@@ -2815,7 +3050,10 @@ NOTIFY pgrst, 'reload schema';`;
           }
 
           if (lastErr) {
-            const msg = this.formatQuizError(lastErr);
+            const isRls = lastErr.code === '42501' || /row-level security|permission denied/i.test(lastErr.message || '');
+            const msg = isRls
+              ? `Bị từ chối quyền ghi (RLS) trên bảng student_attempts: ${this.formatQuizError(lastErr)}`
+              : this.formatQuizError(lastErr);
             this.lastWriteError = msg;
             this.lastErrorAt = new Date().toISOString();
             this.setStatus('write_error', `Lỗi ghi điểm: ${msg}`);
@@ -2824,70 +3062,84 @@ NOTIFY pgrst, 'reload schema';`;
             return { ok: false, error: msg };
           }
 
-          // Nếu trình duyệt dùng supabase-js hỗ trợ select() xác nhận, kiểm tra bản ghi thực sự tồn tại
+          // Luôn xác nhận bản ghi thực sự tồn tại trên Supabase khi chưa nhận được confirmedRow
           if (!confirmedRow && this.client.from) {
-            try {
-              const { data: chk, error: chkErr } = await this.client.from('student_attempts').select('id').eq('id', attempt.attemptId).limit(1);
-              if (chkErr || !Array.isArray(chk) || chk.length === 0) {
-                const msg = chkErr ? this.formatQuizError(chkErr) : 'Supabase không xác nhận được bản ghi điểm đã lưu.';
-                this.lastWriteError = msg;
-                this.lastErrorAt = new Date().toISOString();
-                this.setStatus('write_error', msg);
-                this.updateLocalAttemptRecord(attempt.attemptId, { _pending: true, _lastSyncError: msg });
-                return { ok: false, error: msg };
-              }
-            } catch (ve) {}
+            const { data: chk, error: chkErr } = await this.client.from('student_attempts').select('id').eq('id', attempt.attemptId).limit(1);
+            if (chkErr || !Array.isArray(chk) || chk.length === 0) {
+              const msg = chkErr
+                ? this.formatQuizError(chkErr)
+                : 'Supabase không xác nhận được bản ghi điểm đã lưu (kiểm tra quyền INSERT/SELECT RLS trên bảng student_attempts).';
+              this.lastWriteError = msg;
+              this.lastErrorAt = new Date().toISOString();
+              this.setStatus('write_error', msg);
+              this.updateLocalAttemptRecord(attempt.attemptId, { _pending: true, _lastSyncError: msg });
+              this.scheduleReconnect();
+              return { ok: false, error: msg };
+            }
+            confirmedRow = chk[0];
           }
 
-          // Lưu chi tiết từng câu trả lời (idempotent, best-effort)
           await this.saveStudentAnswerDetails(rec);
 
-          // Đọc lại Store mới nhất trước khi chỉ đánh dấu _pending = false cho riêng attemptId này
+          // Chỉ khi Supabase ĐÃ XÁC NHẬN tồn tại mới gỡ khỏi hàng đợi CHỜ ĐỒNG BỘ
           this.updateLocalAttemptRecord(attempt.attemptId, { _pending: false, _lastSyncError: '', _syncedAt: new Date().toISOString() });
           this.lastWriteError = '';
           this.lastSuccessfulSyncAt = new Date().toISOString();
           if (!this.lastReadError) this.setStatus('connected', `Supabase Cloud: Đã kết nối (${this.getProjectRef()})`);
-          return { ok: true, id: attempt.attemptId };
+          return { ok: true, id: attempt.attemptId, alreadyExists };
         } catch (e) {
           const msg = e.message || String(e);
           this.lastWriteError = msg;
           this.lastErrorAt = new Date().toISOString();
-          this.setStatus('write_error', msg);
+          this.setStatus(this.isBrowserOffline() ? 'offline' : 'write_error', msg);
           this.updateLocalAttemptRecord(attempt.attemptId, { _pending: true, _lastSyncError: msg });
           this.scheduleReconnect();
           return { ok: false, error: msg };
         }
       },
 
-      // Đồng bộ an toàn CHỈ những bản ghi điểm _pending thực sự chưa có trên Supabase (idempotent, không ghi đè điểm cũ)
+      // Đồng bộ an toàn CHỈ những bản ghi điểm _pending thực sự chưa có trên Supabase (chunk 100 ID/lần, không ghi đè điểm cũ)
       async syncPendingAttempts() {
-        if (!this.client || !this.online) return { ok: false, synced: 0, skipped: 0, failed: 0, message: 'Chưa kết nối Supabase Cloud.' };
+        if (!this.client && this.url && this.anonKey && window.supabase?.createClient) {
+          this.ensureClient(this.url, this.anonKey);
+        }
+        if (!this.client || this.isBrowserOffline()) {
+          return { ok: false, synced: 0, skipped: 0, failed: Store.getPendingAttempts().length, message: 'Chưa kết nối Supabase Cloud.' };
+        }
         if (this._syncInFlight) return this._syncInFlight;
 
         this._syncInFlight = (async () => {
-          const pending = Store.getAttempts().filter(x => x._pending && x.attemptId);
+          const pending = Store.getPendingAttempts();
           if (!pending.length) return { ok: true, synced: 0, skipped: 0, failed: 0, message: 'Không có bài nộp nào đang chờ đồng bộ.' };
 
           const existingIds = new Set();
           try {
             const ids = pending.map(x => x.attemptId);
-            const { data, error } = await this.client.from('student_attempts').select('id').in('id', ids);
-            if (!error && Array.isArray(data)) {
-              data.forEach(r => { if (r?.id) existingIds.add(r.id); });
+            for (let i = 0; i < ids.length; i += 100) {
+              const chunk = ids.slice(i, i + 100);
+              const { data, error } = await this.client.from('student_attempts').select('id').in('id', chunk);
+              if (!error && Array.isArray(data)) {
+                data.forEach(r => { if (r?.id) existingIds.add(r.id); });
+              }
             }
           } catch (e) {}
 
           let synced = 0, skipped = 0, failed = 0;
           for (const a of pending) {
             if (existingIds.has(a.attemptId)) {
-              // Đã tồn tại trên Supabase -> KHÔNG ghi đè dữ liệu cũ, chỉ cập nhật cờ đã đồng bộ
-              this.updateLocalAttemptRecord(a.attemptId, { _pending: false, _lastSyncError: '' });
+              // Đã tồn tại trên Supabase -> KHÔNG ghi đè dữ liệu cũ, chỉ xóa khỏi hàng đợi chờ
+              this.updateLocalAttemptRecord(a.attemptId, { _pending: false, _lastSyncError: '', _syncedAt: new Date().toISOString() });
               skipped++;
               continue;
             }
             const r = await this.saveAttempt(a);
-            if (r.ok) synced++; else failed++;
+            if (r.ok) {
+              if (r.alreadyExists) skipped++; else synced++;
+            } else {
+              failed++;
+            }
           }
+          if (failed > 0) this.scheduleReconnect();
           return {
             ok: failed === 0,
             synced,
@@ -3028,8 +3280,23 @@ NOTIFY pgrst, 'reload schema';`;
       });
       window.scrollTo({ top: 0, behavior: 'smooth' });
       if (view === 'home') { renderHomeModules(); renderHomeQuizzes(); }
-      if (view === 'history') renderStudentHistory();
-      if (view === 'teacher') { renderTeacherNav(); renderTeacherPanel(); }
+      if (view === 'history') {
+        renderStudentHistory();
+        if (Cloud.client) {
+          Cloud.pullAttempts().then(() => {
+            if (!document.getElementById('view-history')?.classList.contains('hidden')) renderStudentHistory();
+          });
+        }
+      }
+      if (view === 'teacher') {
+        renderTeacherNav();
+        renderTeacherPanel();
+        if (Cloud.client && ['overview', 'rooms', 'reports'].includes(State.teacherSection)) {
+          Promise.all([Cloud.pullRooms(), Cloud.pullAttempts()]).then(() => {
+            if (!document.getElementById('view-teacher')?.classList.contains('hidden')) renderTeacherPanel(true);
+          });
+        }
+      }
     }
 
     function openCloudSettings() {
@@ -3120,8 +3387,27 @@ NOTIFY pgrst, 'reload schema';`;
     }
 
     // ================= STUDENT HISTORY =================
+    async function refreshStudentHistoryFromCloud() {
+      if (!Cloud.client) await Cloud.init();
+      await Cloud.syncPendingAttempts();
+      await Cloud.pullAttempts();
+      renderStudentHistory();
+      showToast(Cloud.lastReadError ? `Lỗi tải dữ liệu: ${Cloud.lastReadError}` : `Đã tải ${Cloud.lastRemoteAttemptCount} bài nộp từ Supabase Cloud!`);
+    }
+
     function renderStudentHistory() {
       const box = document.getElementById('studentHistoryContent');
+      const statusBox = document.getElementById('studentHistoryStatus');
+      if (statusBox) {
+        const pendingCount = Store.getPendingAttempts().length;
+        statusBox.innerHTML = Cloud.attemptsLoading
+          ? `<div class="p-3 rounded-xl bg-sky-50 border border-sky-200 text-sky-800 text-xs font-semibold"><i class="fa-solid fa-spinner fa-spin mr-1.5"></i>Đang tải dữ liệu mới nhất từ Supabase Cloud...</div>`
+          : (Cloud.lastReadError || pendingCount > 0)
+            ? `<div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex flex-wrap items-center justify-between gap-2"><span>${escapeHtml([Cloud.lastReadError, pendingCount ? `${pendingCount} bài nộp đang CHỜ ĐỒNG BỘ lên Supabase` : ''].filter(Boolean).join(' • '))}</span>${pendingCount ? `<button type="button" onclick="refreshStudentHistoryFromCloud()" class="px-3 py-1 rounded-lg bg-brand-600 text-white font-bold">Đồng bộ ngay</button>` : ''}</div>`
+            : Cloud.attemptsLoadedFromCloud
+              ? `<div class="p-2.5 px-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-semibold"><i class="fa-solid fa-cloud-check mr-1"></i>Nguồn dữ liệu: Supabase Cloud (${escapeHtml(Cloud.getProjectRef())}) • ${Cloud.lastRemoteAttemptCount} bản ghi • Cập nhật lúc ${new Date(Cloud.lastPullAt).toLocaleTimeString('vi-VN')}</div>`
+              : '';
+      }
       const atts = Store.getAttempts();
       if (!atts.length) {
         box.innerHTML = `<div class="p-10 text-center text-sm text-slate-500">Chưa có lượt làm bài nào. Hãy chọn một bài tập ở Trang chủ để bắt đầu!</div>`;
@@ -3142,7 +3428,7 @@ NOTIFY pgrst, 'reload schema';`;
                 <td class="p-3.5 font-extrabold text-brand-700">${Number(a.score).toFixed(2)}</td>
                 <td class="p-3.5"><span class="px-2 py-0.5 rounded-full border text-[10px] font-bold ${r.cls}">${r.label}</span></td>
                 <td class="p-3.5 text-slate-500">${new Date(a.submittedAt).toLocaleString('vi-VN')}</td>
-                <td class="p-3.5">${a._pending ? '<span class="text-amber-600 font-bold">Lưu máy</span>' : '<span class="text-emerald-600 font-bold">Cloud</span>'}</td>
+                <td class="p-3.5">${a._pending ? '<span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">CHỜ ĐỒNG BỘ</span>' : '<span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">Đã lưu Cloud</span>'}</td>
               </tr>`;
             }).join('')}
           </tbody>
@@ -3620,16 +3906,37 @@ NOTIFY pgrst, 'reload schema';`;
 
     function renderTeacherNav() {
       document.getElementById('teacherNav').innerHTML = TEACHER_MENU.map(m => `
-        <button type="button" onclick="State.teacherSection='${m.id}';State.activeReportRoomId=null;renderTeacherNav();renderTeacherPanel();" class="flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left whitespace-nowrap transition ${State.teacherSection === m.id ? 'nav-item-active' : 'text-slate-600 hover:bg-slate-50 font-medium'}">
+        <button type="button" onclick="switchTeacherSection('${m.id}')" class="flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left whitespace-nowrap transition ${State.teacherSection === m.id ? 'nav-item-active' : 'text-slate-600 hover:bg-slate-50 font-medium'}">
           <i class="fa-solid ${m.icon} w-4 text-center"></i>
           <span>${m.label}</span>
         </button>
       `).join('');
     }
 
-    async function renderTeacherPanel() {
+    function switchTeacherSection(secId) {
+      State.teacherSection = secId;
+      State.activeReportRoomId = null;
+      renderTeacherNav();
+      renderTeacherPanel();
+      if (['overview', 'rooms', 'reports'].includes(secId) && Cloud.client) {
+        Promise.all([Cloud.pullRooms(), Cloud.pullAttempts()]).then(() => {
+          if (State.teacherSection === secId && !document.getElementById('view-teacher')?.classList.contains('hidden')) {
+            renderTeacherPanel(true);
+          }
+        });
+      }
+    }
+
+    async function renderTeacherPanel(skipAutoPull = false) {
       const el = document.getElementById('teacherPanelContent');
       const sec = State.teacherSection;
+      if (!skipAutoPull && ['overview', 'rooms', 'reports'].includes(sec) && Cloud.client && !Cloud.attemptsLoadedFromCloud && !Cloud.attemptsLoading) {
+        Promise.all([Cloud.pullRooms(), Cloud.pullAttempts()]).then(() => {
+          if (State.teacherSection === sec && !document.getElementById('view-teacher')?.classList.contains('hidden')) {
+            renderTeacherPanel(true);
+          }
+        });
+      }
       if (sec === 'overview') return renderTOverview(el);
       if (sec === 'questions') return renderTQuestions(el);
       if (sec === 'parser') return renderTParser(el);
@@ -3653,10 +3960,11 @@ NOTIFY pgrst, 'reload schema';`;
         <div class="bg-white rounded-2xl border border-slate-200 p-5 flex flex-wrap items-center justify-between gap-3">
           <div><h2 class="text-xl font-extrabold text-slate-900">Tổng Quan Hệ Thống</h2><p class="text-xs text-slate-500">Số liệu thực tế từ dữ liệu hiện có &amp; Supabase Cloud</p></div>
           <div class="flex flex-wrap gap-2">
-            <button type="button" onclick="Cloud.pullAll().then(()=>{renderTeacherPanel();showToast('Đã tải lại dữ liệu Cloud');})" class="px-3.5 py-2 rounded-xl bg-indigo-50 text-brand-700 font-bold text-xs border border-indigo-200"><i class="fa-solid fa-rotate mr-1"></i>Tải lại Cloud</button>
+            <button type="button" onclick="Cloud.pullAll().then(()=>{renderTeacherPanel(true);showToast('Đã tải lại dữ liệu Cloud');})" class="px-3.5 py-2 rounded-xl bg-indigo-50 text-brand-700 font-bold text-xs border border-indigo-200"><i class="fa-solid fa-rotate mr-1"></i>Tải lại Cloud</button>
             <button type="button" onclick="exportAttemptsExcel(Store.getAttempts(),'Bao_cao_tong_hop_QUIZ_SMART_12')" class="px-3.5 py-2 rounded-xl bg-emerald-600 text-white font-bold text-xs"><i class="fa-solid fa-file-excel mr-1"></i>Xuất Excel</button>
           </div>
         </div>
+        ${renderCloudDiagnosticsBanner(atts)}
         <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
           ${kpiCard('Câu hỏi ngân hàng', qs.length, 'fa-database', 'text-brand-600')}
           ${kpiCard('Bộ đề ôn tập', qz.length, 'fa-layer-group', 'text-violet-600')}
@@ -5687,7 +5995,7 @@ NOTIFY pgrst, 'reload schema';`;
               <div class="space-y-2 pt-2 border-t border-slate-100">
                 <button type="button" onclick="copyText('${escapeHtml(getRoomLink(r))}','Đã sao chép link phòng Lớp ${escapeHtml(r.className)}!')" class="w-full py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold"><i class="fa-solid fa-link mr-1"></i>Sao chép Link phòng</button>
                 <div class="grid grid-cols-2 gap-2">
-                  <button type="button" onclick="State.activeReportRoomId='${escapeHtml(r.id)}';renderTeacherPanel();" class="py-2 rounded-xl bg-indigo-50 text-brand-700 border border-indigo-200 text-xs font-bold">Báo cáo điểm</button>
+                  <button type="button" onclick="openRoomReport('${escapeHtml(r.id)}')" class="py-2 rounded-xl bg-indigo-50 text-brand-700 border border-indigo-200 text-xs font-bold">Báo cáo điểm</button>
                   <button type="button" onclick="exportRoomExcel('${escapeHtml(r.id)}')" class="py-2 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-bold">Xuất Excel</button>
                 </div>
                 <div class="flex justify-between text-[11px] font-bold pt-1">
@@ -5754,22 +6062,47 @@ NOTIFY pgrst, 'reload schema';`;
       renderTeacherPanel();
     }
 
+    function openRoomReport(roomId) {
+      State.activeReportRoomId = roomId;
+      renderTeacherPanel(true);
+      if (Cloud.client) {
+        Cloud.pullAttempts().then(() => {
+          if (State.activeReportRoomId === roomId && !document.getElementById('view-teacher')?.classList.contains('hidden')) {
+            renderTeacherPanel(true);
+          }
+        });
+      }
+    }
+
     function renderCloudDiagnosticsBanner(list) {
       const pendingCount = (list || []).filter(a => a._pending).length;
-      if (!pendingCount && !Cloud.lastReadError && !Cloud.lastWriteError && !Cloud.emptyRemoteWarning) return '';
+      const globalPending = Store.getPendingAttempts().length;
+      const showMismatch = Boolean(Cloud.configMismatchWarning);
+      if (!pendingCount && !globalPending && !Cloud.lastReadError && !Cloud.lastWriteError && !Cloud.emptyRemoteWarning && !showMismatch) {
+        if (Cloud.attemptsLoading) {
+          return `<div class="p-3 rounded-2xl bg-sky-50 border border-sky-200 text-sky-800 text-xs font-semibold"><i class="fa-solid fa-spinner fa-spin mr-1.5"></i>Đang truy vấn dữ liệu trực tiếp từ Supabase Cloud (${escapeHtml(Cloud.getProjectRef())})...</div>`;
+        }
+        if (Cloud.attemptsLoadedFromCloud && Cloud.lastPullAt) {
+          return `<div class="p-2.5 px-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-semibold flex flex-wrap items-center justify-between gap-2">
+            <span><i class="fa-solid fa-cloud-check mr-1"></i>Nguồn dữ liệu chính thức: Supabase Cloud (${escapeHtml(Cloud.getProjectRef())}) • ${Cloud.lastRemoteAttemptCount} bản ghi trên Cloud • Cập nhật lúc ${new Date(Cloud.lastPullAt).toLocaleTimeString('vi-VN')}</span>
+          </div>`;
+        }
+        return '';
+      }
       return `<div class="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex flex-wrap items-center justify-between gap-2">
         <div class="space-y-0.5">
-          <div class="font-bold"><i class="fa-solid fa-shield-halved mr-1"></i>Trạng thái bảo vệ dữ liệu điểm (${escapeHtml(Cloud.getProjectRef() || 'Chưa cấu hình')}):</div>
+          <div class="font-bold"><i class="fa-solid fa-shield-halved mr-1"></i>Trạng thái đồng bộ Supabase (${escapeHtml(Cloud.getProjectRef() || 'Chưa cấu hình')}):</div>
           <div>${escapeHtml([
-            pendingCount ? `${pendingCount} bài nộp đang chờ đồng bộ lên Supabase` : '',
+            showMismatch ? Cloud.configMismatchWarning : '',
+            globalPending ? `${globalPending} bài nộp đang CHỜ ĐỒNG BỘ lên Supabase` : '',
             Cloud.lastReadError ? `Lỗi đọc: ${Cloud.lastReadError}` : '',
             Cloud.lastWriteError ? `Lỗi ghi: ${Cloud.lastWriteError}` : '',
             Cloud.lastErrorAt ? `Lúc ${new Date(Cloud.lastErrorAt).toLocaleString('vi-VN')}` : ''
           ].filter(Boolean).join(' • '))}</div>
         </div>
         <div class="flex flex-wrap gap-1.5">
-          ${pendingCount ? `<button type="button" onclick="Cloud.syncPendingAttempts().then(r=>{renderTeacherPanel();showToast(r.message,5000);})" class="px-3 py-1.5 rounded-lg bg-brand-600 text-white font-bold">Đồng bộ điểm chờ</button>` : ''}
-          <button type="button" onclick="Cloud.reconnectSafely('manual').then(()=>renderTeacherPanel())" class="px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-900 font-bold">Kiểm tra lại kết nối</button>
+          ${globalPending ? `<button type="button" onclick="Cloud.syncPendingAttempts().then(r=>{renderTeacherPanel(true);showToast(r.message,5000);})" class="px-3 py-1.5 rounded-lg bg-brand-600 text-white font-bold">Đồng bộ điểm chờ</button>` : ''}
+          <button type="button" onclick="Cloud.reconnectSafely('manual').then(()=>renderTeacherPanel(true))" class="px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-900 font-bold">Kiểm tra lại kết nối</button>
         </div>
       </div>`;
     }
@@ -5783,12 +6116,12 @@ NOTIFY pgrst, 'reload schema';`;
       el.innerHTML = `
         <div class="bg-white rounded-2xl border border-slate-200 p-5 flex flex-wrap justify-between items-center gap-3">
           <div>
-            <button type="button" onclick="State.activeReportRoomId=null;renderTeacherPanel();" class="text-xs font-bold text-brand-600 hover:underline mb-1"><i class="fa-solid fa-arrow-left mr-1"></i>Quay lại danh sách phòng</button>
+            <button type="button" onclick="State.activeReportRoomId=null;renderTeacherPanel(true);" class="text-xs font-bold text-brand-600 hover:underline mb-1"><i class="fa-solid fa-arrow-left mr-1"></i>Quay lại danh sách phòng</button>
             <h2 class="text-xl font-extrabold text-slate-900">Báo Cáo: ${escapeHtml(r.name)}</h2>
             <p class="text-xs text-slate-500">Lớp ${escapeHtml(r.className)} • Mã PIN: <strong class="font-mono">${escapeHtml(r.roomCode)}</strong> • Đã nộp: <strong>${list.length}</strong> • TB: <strong>${avg}</strong> • Cao nhất: <strong>${max}</strong></p>
           </div>
           <div class="flex gap-2">
-            <button type="button" onclick="Cloud.pullAttempts().then(()=>renderTeacherPanel())" class="px-3.5 py-2 rounded-xl bg-indigo-50 text-brand-700 font-bold text-xs border border-indigo-200">Tải lại</button>
+            <button type="button" onclick="Cloud.pullAttempts().then(()=>renderTeacherPanel(true))" class="px-3.5 py-2 rounded-xl bg-indigo-50 text-brand-700 font-bold text-xs border border-indigo-200">Tải lại Cloud</button>
             <button type="button" onclick="exportRoomExcel('${escapeHtml(r.id)}')" class="px-3.5 py-2 rounded-xl bg-emerald-600 text-white font-bold text-xs">Xuất Excel</button>
           </div>
         </div>
@@ -5809,9 +6142,9 @@ NOTIFY pgrst, 'reload schema';`;
       const atts = Store.getAttempts();
       el.innerHTML = `
         <div class="bg-white rounded-2xl border border-slate-200 p-5 flex flex-wrap justify-between items-center gap-3">
-          <div><h2 class="text-xl font-extrabold text-slate-900">Kết Quả &amp; Báo Cáo Chi Tiết (${atts.length})</h2><p class="text-xs text-slate-500">Điểm quy đổi thang 10 theo chuẩn chấm THPT 2025</p></div>
+          <div><h2 class="text-xl font-extrabold text-slate-900">Kết Quả &amp; Báo Cáo Chi Tiết (${atts.length})</h2><p class="text-xs text-slate-500">Điểm quy đổi thang 10 theo chuẩn chấm THPT 2025 • Tự động cập nhật từ Supabase Cloud</p></div>
           <div class="flex flex-wrap gap-2">
-            <button type="button" onclick="Cloud.pullAttempts().then(()=>renderTeacherPanel())" class="px-3.5 py-2 rounded-xl bg-indigo-50 text-brand-700 font-bold text-xs border border-indigo-200">Tải lại Cloud</button>
+            <button type="button" onclick="Cloud.pullAttempts().then(()=>renderTeacherPanel(true))" class="px-3.5 py-2 rounded-xl bg-indigo-50 text-brand-700 font-bold text-xs border border-indigo-200">Tải lại Cloud</button>
             <button type="button" onclick="exportAttemptsExcel(Store.getAttempts(),'Bang_diem_QUIZ_SMART_12')" class="px-4 py-2 rounded-xl bg-emerald-600 text-white font-bold text-xs"><i class="fa-solid fa-file-excel mr-1"></i>Xuất Excel / CSV</button>
           </div>
         </div>
@@ -5829,7 +6162,7 @@ NOTIFY pgrst, 'reload schema';`;
           ${list.map((a, i) => {
             const rk = getRank(a.score);
             const syncBadge = a._pending
-              ? `<span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold" title="${escapeHtml(a._lastSyncError || 'Chờ gửi lên Supabase')}">Chờ đồng bộ</span>`
+              ? `<span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold" title="${escapeHtml(a._lastSyncError || 'Chờ gửi lên Supabase')}">CHỜ ĐỒNG BỘ</span>`
               : `<span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">Đã lưu Cloud</span>`;
             return `<tr>
               <td class="p-3 text-slate-400">${i + 1}</td>
@@ -5886,16 +6219,29 @@ NOTIFY pgrst, 'reload schema';`;
         offline: 'Mất kết nối Supabase'
       }[Cloud.state] || 'Chưa kết nối Cloud';
       const stCls = Cloud.state === 'connected' ? 'text-emerald-600' : (Cloud.state === 'checking' ? 'text-sky-600' : 'text-rose-600');
+      const srcLabel = {
+        env: 'Biến môi trường build (đồng nhất mọi thiết bị)',
+        api: 'Server /api/config (đồng nhất mọi thiết bị)',
+        local: 'Lưu cục bộ trên trình duyệt này',
+        none: 'Chưa cấu hình'
+      }[Cloud.configSource] || 'Chưa xác định';
+      const pendingCount = Store.getPendingAttempts().length;
       el.innerHTML = `
         <div class="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
-          <div><h2 class="text-xl font-extrabold text-slate-900">Cài Đặt &amp; Kết Nối Supabase Cloud</h2><p class="text-xs text-slate-500">Trạng thái thực tế: <strong class="${stCls}">${stLabel}</strong>${Cloud.getProjectRef() ? ` • Project: <span class="font-mono">${escapeHtml(Cloud.getProjectRef())}</span>` : ''}</p></div>
+          <div>
+            <h2 class="text-xl font-extrabold text-slate-900">Cài Đặt &amp; Kết Nối Supabase Cloud</h2>
+            <p class="text-xs text-slate-500">Trạng thái thực tế: <strong class="${stCls}">${stLabel}</strong>${Cloud.getProjectRef() ? ` • Project: <span class="font-mono">${escapeHtml(Cloud.getProjectRef())}</span>` : ''}</p>
+            <p class="text-[11px] text-slate-500 mt-1">Nguồn cấu hình: <strong>${escapeHtml(srcLabel)}</strong> • Bài chờ đồng bộ: <strong>${pendingCount}</strong> • Bản ghi trên Cloud: <strong>${Cloud.lastRemoteAttemptCount}</strong>${Cloud.lastPullAt ? ` (lần tải gần nhất: ${new Date(Cloud.lastPullAt).toLocaleTimeString('vi-VN')})` : ''}</p>
+          </div>
+          ${Cloud.configMismatchWarning ? `<div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs">${escapeHtml(Cloud.configMismatchWarning)}</div>` : ''}
           <div class="grid sm:grid-cols-2 gap-3 text-xs">
             <div><label class="font-bold block mb-1">Supabase Project URL</label><input id="cfgUrl" value="${escapeHtml(Cloud.url)}" placeholder="https://xxxx.supabase.co" class="w-full px-3 py-2.5 rounded-xl border border-slate-200"></div>
             <div><label class="font-bold block mb-1">Supabase Anon Key (Public)</label><input id="cfgKey" value="${escapeHtml(Cloud.anonKey)}" placeholder="eyJ..." class="w-full px-3 py-2.5 rounded-xl border border-slate-200"></div>
           </div>
           <div class="flex flex-wrap gap-2">
             <button type="button" onclick="saveAndTestCloud()" class="px-4 py-2 rounded-xl bg-brand-600 text-white font-bold text-xs">Kiểm tra &amp; Lưu kết nối</button>
-            <button type="button" onclick="Cloud.syncAllLocalToCloud().then(r=>{renderTeacherPanel();showToast(r.message,5000);})" class="px-4 py-2 rounded-xl bg-emerald-600 text-white font-bold text-xs">Đồng bộ dữ liệu chờ lên Cloud</button>
+            <button type="button" onclick="Cloud.syncAllLocalToCloud().then(r=>{renderTeacherPanel(true);showToast(r.message,5000);})" class="px-4 py-2 rounded-xl bg-emerald-600 text-white font-bold text-xs">Đồng bộ dữ liệu chờ lên Cloud</button>
+            ${Cloud.canonicalUrl ? `<button type="button" onclick="try{localStorage.removeItem(STORAGE.SUPA);}catch(e){}Cloud.configMismatchWarning='';Cloud._initPromise=null;Cloud.init().then(()=>{renderTeacherPanel(true);showToast('Đã quay về cấu hình Supabase chung của hệ thống!');});" class="px-4 py-2 rounded-xl bg-amber-50 text-amber-800 border border-amber-200 font-bold text-xs">Dùng cấu hình chung</button>` : ''}
             <button type="button" onclick="copyText(SQL_SCHEMA_V2,'Đã sao chép mã SQL Schema V2!')" class="px-4 py-2 rounded-xl bg-slate-100 text-slate-700 font-bold text-xs">Sao chép SQL Schema</button>
           </div>
           <div class="pt-3 border-t border-slate-100 flex flex-wrap items-end gap-2 text-xs">

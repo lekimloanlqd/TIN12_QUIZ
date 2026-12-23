@@ -373,7 +373,7 @@ CREATE POLICY "Cho phep doc ket qua lam bai" ON public.student_attempts FOR SELE
 DROP POLICY IF EXISTS "Cho phep them ket qua lam bai" ON public.student_attempts;
 CREATE POLICY "Cho phep them ket qua lam bai" ON public.student_attempts FOR INSERT WITH CHECK (true);
 DROP POLICY IF EXISTS "Cho phep sua ket qua" ON public.student_attempts;
-CREATE POLICY "Cho phep sua ket qua" ON public.student_attempts FOR UPDATE USING (true);
+CREATE POLICY "Cho phep sua ket qua" ON public.student_attempts FOR UPDATE USING (true) WITH CHECK (true);
 DROP POLICY IF EXISTS "Cho phep quan ly xoa ket qua" ON public.student_attempts;
 CREATE POLICY "Cho phep quan ly xoa ket qua" ON public.student_attempts FOR DELETE USING (true);
 
@@ -381,6 +381,8 @@ DROP POLICY IF EXISTS "Cho phep doc chi tiet cau tra loi" ON public.student_answ
 CREATE POLICY "Cho phep doc chi tiet cau tra loi" ON public.student_answers FOR SELECT USING (true);
 DROP POLICY IF EXISTS "Cho phep them chi tiet cau tra loi" ON public.student_answers;
 CREATE POLICY "Cho phep them chi tiet cau tra loi" ON public.student_answers FOR INSERT WITH CHECK (true);
+DROP POLICY IF EXISTS "Cho phep cap nhat chi tiet cau tra loi" ON public.student_answers;
+CREATE POLICY "Cho phep cap nhat chi tiet cau tra loi" ON public.student_answers FOR UPDATE USING (true) WITH CHECK (true);
 
 DROP POLICY IF EXISTS "Cho phep doc danh sach phong" ON public.quiz_rooms;
 CREATE POLICY "Cho phep doc danh sach phong" ON public.quiz_rooms FOR SELECT USING (true);

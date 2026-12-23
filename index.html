@@ -1552,14 +1552,27 @@ NOTIFY pgrst, 'reload schema';`;
       return String(s || '').trim().toLowerCase().replace(/\s+/g, '');
     }
 
+    // PHÂN TÁCH TUYỆT ĐỐI THEO room_id — tuyệt đối KHÔNG khớp theo tên lớp hay tên đề thi!
     function doesAttemptBelongToRoom(attempt, room) {
-      if (!attempt || !room) return false;
+      if (!attempt || !room || !room.id) return false;
       const aRoomId = attempt.roomId || attempt.sessionData?.roomId || null;
       const aRoomCode = attempt.roomCode || attempt.sessionData?.roomCode || null;
-      if (aRoomId && aRoomId === room.id) return true;
-      if (aRoomCode && aRoomCode === room.roomCode) return true;
-      if (aRoomId || aRoomCode) return false;
-      return normalizeStr(attempt.className) !== '' && normalizeStr(attempt.className) === normalizeStr(room.className);
+      // 1. Có room_id -> CHỈ so khớp chính xác room_id (không dùng room_code hay class_name làm phương án thay thế)
+      if (aRoomId) {
+        return String(aRoomId) === String(room.id);
+      }
+      // 2. Tương thích an toàn cho dữ liệu cũ thiếu room_id nhưng có room_code:
+      //    chỉ khớp nếu trùng room_code VÀ bài nộp không cũ hơn thời điểm tạo phòng mới (tránh kế thừa nhầm phòng cũ)
+      if (aRoomCode && room.roomCode && String(aRoomCode) === String(room.roomCode)) {
+        const roomCreatedAt = Number(room.createdAt || 0);
+        const submittedAt = Number(attempt.submittedAt || 0);
+        if (roomCreatedAt > 0 && submittedAt > 0 && submittedAt < roomCreatedAt - 60000) {
+          return false;
+        }
+        return true;
+      }
+      // 3. Bản ghi hoàn toàn không có room_id và room_code -> KHÔNG gán vào bất kỳ phòng nào (vẫn giữ nguyên ở Báo cáo tổng hợp)
+      return false;
     }
 
     // ================= STATE & LOCAL STORE =================
@@ -1726,6 +1739,12 @@ NOTIFY pgrst, 'reload schema';`;
       _reconnectAttempt: 0,
       _pollTimer: null,
       _eventsBound: false,
+      // Cache & trạng thái phân tách RIÊNG cho từng room_id (chống rò rỉ dữ liệu giữa 2 phòng cùng lớp/cùng đề)
+      roomAttemptsCache: new Map(),
+      roomFetchState: new Map(),
+      _roomFetchSeq: 0,
+      _roomChannel: null,
+      _roomChannelId: '',
 
       getProjectRef() {
         try { return new URL(this.url).hostname; } catch (e) { return this.url || ''; }
@@ -1773,7 +1792,10 @@ NOTIFY pgrst, 'reload schema';`;
           const activeTeacher = !document.getElementById('view-teacher')?.classList.contains('hidden');
           const activeHistory = !document.getElementById('view-history')?.classList.contains('hidden');
           if (activeTeacher && ['overview', 'rooms', 'reports'].includes(State.teacherSection)) {
-            this.pullAttempts().then(() => {
+            const p = State.activeReportRoomId
+              ? this.pullAttemptsByRoom(State.activeReportRoomId)
+              : this.pullAttempts();
+            p.then(() => {
               if (!document.getElementById('view-teacher')?.classList.contains('hidden')) renderTeacherPanel(true);
             });
           } else if (activeHistory) {
@@ -1802,7 +1824,11 @@ NOTIFY pgrst, 'reload schema';`;
         const activeTeacher = !document.getElementById('view-teacher')?.classList.contains('hidden');
         const activeHistory = !document.getElementById('view-history')?.classList.contains('hidden');
         if (activeTeacher && ['overview', 'rooms', 'reports'].includes(State.teacherSection)) {
-          await Promise.all([this.pullRooms(), this.pullAttempts()]);
+          if (State.activeReportRoomId) {
+            await this.pullAttemptsByRoom(State.activeReportRoomId);
+          } else {
+            await Promise.all([this.pullRooms(), this.pullAttempts()]);
+          }
           if (forceRender && !document.getElementById('view-teacher')?.classList.contains('hidden')) renderTeacherPanel(true);
         } else if (activeHistory) {
           await this.pullAttempts();
@@ -2051,28 +2077,146 @@ NOTIFY pgrst, 'reload schema';`;
         badge.title = text || '';
       },
 
-      schedulePullAttempts(delayMs = 1500) {
+      schedulePullAttempts(delayMs = 1500, eventRoomId = null) {
+        if (State.activeReportRoomId && eventRoomId && String(eventRoomId) !== String(State.activeReportRoomId)) {
+          // Sự kiện đến từ phòng khác — bỏ qua không làm rối giao diện phòng đang xem
+          return;
+        }
         if (this._pullAttemptsTimer) return;
         this._pullAttemptsTimer = setTimeout(async () => {
           this._pullAttemptsTimer = null;
-          await this.pullAttempts();
+          if (State.activeReportRoomId) {
+            await this.pullAttemptsByRoom(State.activeReportRoomId);
+          } else {
+            await this.pullAttempts();
+          }
           const tView = document.getElementById('view-teacher');
-          if (tView && !tView.classList.contains('hidden')) renderTeacherPanel();
+          if (tView && !tView.classList.contains('hidden')) renderTeacherPanel(true);
         }, delayMs);
+      },
+
+      unsubscribeRoomRealtime() {
+        if (this._roomChannel && this.client) {
+          try { this.client.removeChannel?.(this._roomChannel); } catch (e) {}
+        }
+        this._roomChannel = null;
+        this._roomChannelId = '';
+      },
+
+      // Kênh Realtime lọc riêng theo đúng room_id của phòng đang mở báo cáo
+      subscribeRoomRealtime(roomId) {
+        if (!this.client || !roomId) return;
+        if (this._roomChannel && this._roomChannelId === String(roomId)) return;
+        this.unsubscribeRoomRealtime();
+        try {
+          this._roomChannelId = String(roomId);
+          this._roomChannel = this.client.channel(`qs12-room-${roomId}`)
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'student_attempts', filter: `room_id=eq.${roomId}` }, async () => {
+              if (String(State.activeReportRoomId || '') !== String(roomId)) return;
+              await this.pullAttemptsByRoom(roomId);
+              const tView = document.getElementById('view-teacher');
+              if (tView && !tView.classList.contains('hidden') && String(State.activeReportRoomId || '') === String(roomId)) {
+                renderTeacherPanel(true);
+              }
+            })
+            .subscribe();
+        } catch (e) {
+          console.warn('[Quiz Smart] subscribeRoomRealtime warning:', e);
+        }
+      },
+
+      // Truy vấn Supabase phân tách TUYỆT ĐỐI theo room_id, kèm request sequence chống ghi đè bất đồng bộ
+      async pullAttemptsByRoom(roomId) {
+        if (!roomId) return [];
+        const room = Store.getRooms().find(x => String(x.id) === String(roomId));
+        if (!room) return [];
+        const seq = ++this._roomFetchSeq;
+        this.roomFetchState.set(String(roomId), {
+          loading: true,
+          loaded: Boolean(this.roomFetchState.get(String(roomId))?.loaded),
+          error: '',
+          fetchedAt: this.roomFetchState.get(String(roomId))?.fetchedAt || ''
+        });
+
+        if (!this.client && this.url && this.anonKey && window.supabase?.createClient) {
+          this.ensureClient(this.url, this.anonKey);
+        }
+        if (!this.client || this.isBrowserOffline()) {
+          const localPending = Store.getPendingAttempts().filter(a => doesAttemptBelongToRoom(a, room));
+          const cached = this.roomAttemptsCache.get(String(roomId)) || [];
+          const cachedIds = new Set(cached.map(x => x.attemptId));
+          const fallbackList = [...localPending.filter(x => !cachedIds.has(x.attemptId)), ...cached]
+            .filter(a => doesAttemptBelongToRoom(a, room));
+          this.roomFetchState.set(String(roomId), {
+            loading: false,
+            loaded: true,
+            error: this.isBrowserOffline() ? 'Đang mất kết nối mạng — chỉ hiển thị dữ liệu phòng đã tải trước đó/bài chờ đồng bộ.' : 'Chưa kết nối Supabase Cloud.',
+            fetchedAt: this.roomFetchState.get(String(roomId))?.fetchedAt || ''
+          });
+          return fallbackList;
+        }
+
+        const PAGE_SIZE = 1000;
+        const allRows = [];
+        try {
+          for (let page = 0; page < 50; page++) {
+            const from = page * PAGE_SIZE;
+            const to = from + PAGE_SIZE - 1;
+            let q = this.client.from('student_attempts').select('*').eq('room_id', room.id).order('submitted_at', { ascending: false });
+            if (typeof q.range === 'function') q = q.range(from, to);
+            const { data, error } = await q;
+            if (error) {
+              // Nếu schema cũ chưa có cột room_id, fallback tải đầy đủ và lọc chặt bằng doesAttemptBelongToRoom()
+              if (error.code === '42703' || error.code === 'PGRST204' || /room_id/i.test(error.message || '')) {
+                const all = await this.pullAttempts();
+                if (seq !== this._roomFetchSeq) return this.roomAttemptsCache.get(String(roomId)) || [];
+                const strictList = all.filter(a => doesAttemptBelongToRoom(a, room));
+                this.roomAttemptsCache.set(String(roomId), strictList);
+                this.roomFetchState.set(String(roomId), { loading: false, loaded: true, error: '', fetchedAt: new Date().toISOString() });
+                return strictList;
+              }
+              if (seq !== this._roomFetchSeq) return this.roomAttemptsCache.get(String(roomId)) || [];
+              const msg = `Không đọc được kết quả phòng ${room.roomCode}: ${this.formatQuizError(error)}`;
+              this.roomFetchState.set(String(roomId), { loading: false, loaded: false, error: msg, fetchedAt: '' });
+              this.lastReadError = msg;
+              this.lastErrorAt = new Date().toISOString();
+              return this.roomAttemptsCache.get(String(roomId)) || [];
+            }
+            if (!Array.isArray(data)) break;
+            allRows.push(...data);
+            if (data.length < PAGE_SIZE || typeof q.range !== 'function') break;
+          }
+
+          // Nếu phản hồi cũ về sau khi giáo viên đã chuyển sang phòng khác -> BỎ QUA, không ghi đè phòng mới!
+          if (seq !== this._roomFetchSeq) return this.roomAttemptsCache.get(String(roomId)) || [];
+
+          const mapped = allRows.map(r => this.mapAttemptFromRow(r)).filter(a => doesAttemptBelongToRoom(a, room));
+          const remoteIds = new Set(mapped.map(x => x.attemptId));
+          const pendingForRoom = Store.getPendingAttempts().filter(a => doesAttemptBelongToRoom(a, room) && !remoteIds.has(a.attemptId));
+          const merged = [...pendingForRoom, ...mapped].sort((a, b) => Number(b.submittedAt || 0) - Number(a.submittedAt || 0));
+          this.roomAttemptsCache.set(String(roomId), merged);
+          this.roomFetchState.set(String(roomId), { loading: false, loaded: true, error: '', fetchedAt: new Date().toISOString() });
+          return merged;
+        } catch (e) {
+          if (seq !== this._roomFetchSeq) return this.roomAttemptsCache.get(String(roomId)) || [];
+          const msg = `Lỗi đọc kết quả phòng ${room.roomCode}: ${e.message || e}`;
+          this.roomFetchState.set(String(roomId), { loading: false, loaded: false, error: msg, fetchedAt: '' });
+          return this.roomAttemptsCache.get(String(roomId)) || [];
+        }
       },
 
       subscribeRealtime() {
         if (!this.client || this.channel) return;
         try {
           this.channel = this.client.channel('qs12-realtime')
-            .on('postgres_changes', { event: '*', schema: 'public', table: 'student_attempts' }, () => {
-              // Debounce 1.5s để tránh quá tải hàng trăm truy vấn cùng lúc khi cả phòng máy cùng nộp bài
-              this.schedulePullAttempts(1500);
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'student_attempts' }, (payload) => {
+              const evRoomId = payload?.new?.room_id || payload?.new?.session_data?.roomId || null;
+              this.schedulePullAttempts(1500, evRoomId);
             })
             .on('postgres_changes', { event: '*', schema: 'public', table: 'quiz_rooms' }, async () => {
               await this.pullRooms();
               const tView = document.getElementById('view-teacher');
-              if (tView && !tView.classList.contains('hidden') && State.teacherSection === 'rooms') renderTeacherPanel();
+              if (tView && !tView.classList.contains('hidden') && State.teacherSection === 'rooms' && !State.activeReportRoomId) renderTeacherPanel(true);
             })
             .on('postgres_changes', { event: '*', schema: 'public', table: 'quizzes' }, async () => {
               await this.pullQuizzes();
@@ -3279,8 +3423,14 @@ NOTIFY pgrst, 'reload schema';`;
         document.getElementById('view-' + v).classList.toggle('hidden', v !== view);
       });
       window.scrollTo({ top: 0, behavior: 'smooth' });
-      if (view === 'home') { renderHomeModules(); renderHomeQuizzes(); }
+      if (view === 'home') {
+        State.activeJoinRoom = null;
+        Cloud.unsubscribeRoomRealtime();
+        renderHomeModules();
+        renderHomeQuizzes();
+      }
       if (view === 'history') {
+        Cloud.unsubscribeRoomRealtime();
         renderStudentHistory();
         if (Cloud.client) {
           Cloud.pullAttempts().then(() => {
@@ -3546,7 +3696,13 @@ NOTIFY pgrst, 'reload schema';`;
       const baseQuestions = customQuestions ? JSON.parse(JSON.stringify(customQuestions)) : getQuestionsForQuiz(quiz);
       const { orderedQuestions: questions, attemptOrder } = createAttemptOrder(baseQuestions);
 
-      const room = State.activeJoinRoom;
+      const rawRoom = customQuestions ? null : State.activeJoinRoom;
+      // Xác minh lại room_id tươi từ danh sách phòng hiện hành (không lấy room_id cũ từ dữ liệu lưu tạm)
+      const room = rawRoom
+        ? (Store.getRooms().find(r => String(r.id) === String(rawRoom.id)) || rawRoom)
+        : (customQuestions && State.lastAttempt?.roomId
+            ? (Store.getRooms().find(r => String(r.id) === String(State.lastAttempt.roomId)) || null)
+            : null);
       const durMin = (room && room.durationMinutes) || (quiz && quiz.durationMinutes) || 20;
       const durSec = durMin * 60;
       const now = Date.now();
@@ -3902,7 +4058,7 @@ NOTIFY pgrst, 'reload schema';`;
       State.teacherSection = pendingTeacherTab || 'overview';
       navigateTo('teacher');
     }
-    function logoutTeacher() { State.teacherAuthed = false; navigateTo('home'); }
+    function logoutTeacher() { State.teacherAuthed = false; State.activeReportRoomId = null; Cloud.unsubscribeRoomRealtime(); navigateTo('home'); }
 
     function renderTeacherNav() {
       document.getElementById('teacherNav').innerHTML = TEACHER_MENU.map(m => `
@@ -3916,11 +4072,12 @@ NOTIFY pgrst, 'reload schema';`;
     function switchTeacherSection(secId) {
       State.teacherSection = secId;
       State.activeReportRoomId = null;
+      Cloud.unsubscribeRoomRealtime();
       renderTeacherNav();
       renderTeacherPanel();
       if (['overview', 'rooms', 'reports'].includes(secId) && Cloud.client) {
         Promise.all([Cloud.pullRooms(), Cloud.pullAttempts()]).then(() => {
-          if (State.teacherSection === secId && !document.getElementById('view-teacher')?.classList.contains('hidden')) {
+          if (State.teacherSection === secId && !State.activeReportRoomId && !document.getElementById('view-teacher')?.classList.contains('hidden')) {
             renderTeacherPanel(true);
           }
         });
@@ -5965,15 +6122,20 @@ NOTIFY pgrst, 'reload schema';`;
       if (State.activeReportRoomId) return renderRoomReportView(el, State.activeReportRoomId);
       const rooms = Store.getRooms();
       const atts = Store.getAttempts();
+      const legacyUnlinkedCount = atts.filter(a => !(a.roomId || a.sessionData?.roomId) && !(a.roomCode || a.sessionData?.roomCode)).length;
       el.innerHTML = `
         <div class="bg-white rounded-2xl border border-slate-200 p-5 flex flex-wrap items-center justify-between gap-3">
-          <div><h2 class="text-xl font-extrabold text-slate-900">Phòng Học &amp; Điểm Theo Lớp</h2><p class="text-xs text-slate-500">Mỗi phòng có mã PIN 6 số &amp; link riêng • Kết nối thực tế: <strong>${Cloud.online ? 'Supabase Cloud: Đã kết nối' : 'Chưa kết nối Cloud'}</strong></p></div>
-          <button type="button" onclick="openRoomModal()" class="px-4 py-2 rounded-xl bg-brand-600 text-white font-bold text-xs shadow"><i class="fa-solid fa-plus mr-1"></i>Tạo phòng mới</button>
+          <div><h2 class="text-xl font-extrabold text-slate-900">Phòng Học &amp; Điểm Theo Lớp</h2><p class="text-xs text-slate-500">Mỗi phòng tách biệt độc lập theo <span class="font-mono font-semibold">room_id</span> &amp; mã PIN duy nhất • Kết nối thực tế: <strong>${Cloud.state === 'connected' ? 'Supabase Cloud: Đã kết nối' : 'Đang đồng bộ / Chưa kết nối'}</strong></p></div>
+          <div class="flex flex-wrap gap-2">
+            <button type="button" onclick="Promise.all([Cloud.pullRooms(),Cloud.pullAttempts()]).then(()=>renderTeacherPanel(true))" class="px-3.5 py-2 rounded-xl bg-indigo-50 text-brand-700 font-bold text-xs border border-indigo-200">Tải lại Cloud</button>
+            <button type="button" onclick="openRoomModal()" class="px-4 py-2 rounded-xl bg-brand-600 text-white font-bold text-xs shadow"><i class="fa-solid fa-plus mr-1"></i>Tạo phòng mới</button>
+          </div>
         </div>
+        ${legacyUnlinkedCount ? `<div class="p-3 rounded-2xl bg-slate-50 border border-slate-200 text-slate-600 text-xs"><i class="fa-solid fa-circle-info mr-1.5 text-brand-600"></i>Có <strong>${legacyUnlinkedCount}</strong> bài nộp cũ không có mã phòng (<span class="font-mono">room_id</span>). Hệ thống giữ nguyên an toàn ở mục <strong>Kết quả &amp; Báo cáo</strong> và <strong>không</strong> tự động gán vào phòng mới.</div>` : ''}
         <div class="grid md:grid-cols-2 xl:grid-cols-3 gap-4">
           ${rooms.map(r => {
             const ra = atts.filter(a => doesAttemptBelongToRoom(a, r));
-            const avg = ra.length ? (ra.reduce((s, a) => s + Number(a.score || 0), 0) / ra.length).toFixed(2) : '0.00';
+            const avg = ra.length > 0 ? (ra.reduce((s, a) => s + Number(a.score || 0), 0) / ra.length).toFixed(2) : '—';
             const open = r.status !== 'CLOSED' && r.isActive !== false;
             return `<div class="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 shadow-sm flex flex-col justify-between">
               <div class="space-y-2.5">
@@ -6036,17 +6198,26 @@ NOTIFY pgrst, 'reload schema';`;
       const name = document.getElementById('rmName').value.trim() || `Phòng Lớp ${cls}`;
       const qzId = document.getElementById('rmQuiz').value;
       if (!cls || !code) return showToast('Vui lòng nhập Tên lớp và Mã PIN!');
-      if (Store.getRooms().some(r => String(r.roomCode) === code && r.status !== 'CLOSED')) return showToast('Mã PIN này đang được dùng bởi phòng khác!');
+      // Mỗi mã PIN phải gắn DUY NHẤT với 1 room_id (kể cả phòng đã đóng) để tuyệt đối không lẫn dữ liệu
+      if (Store.getRooms().some(r => String(r.roomCode) === code)) {
+        return showToast('Mã PIN này đã tồn tại trên một phòng khác. Vui lòng chọn mã PIN mới!');
+      }
       const qz = Store.getQuizzes().find(q => q.id === qzId) || Store.getQuizzes()[0];
+      const uniqueSuffix = (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
+        ? crypto.randomUUID().slice(0, 12)
+        : `${Math.random().toString(36).slice(2, 8)}${Math.random().toString(36).slice(2, 6)}`;
       const room = {
-        id: 'room-' + Date.now(), name, className: cls, quizId: qz.id, quizTitle: qz.title,
+        id: `room-${Date.now()}-${uniqueSuffix}`, name, className: cls, quizId: qz.id, quizTitle: qz.title,
         moduleType: qz.moduleType || 'LESSON', roomCode: code,
         durationMinutes: Number(document.getElementById('rmDur').value) || 20,
         notes: document.getElementById('rmNotes').value.trim(), status: 'OPEN', isActive: true, allowEditClass: true, createdAt: Date.now()
       };
+      // Khởi tạo cache riêng RỖNG cho phòng mới — tuyệt đối không kế thừa thống kê phòng cũ
+      Cloud.roomAttemptsCache.set(String(room.id), []);
+      Cloud.roomFetchState.set(String(room.id), { loading: false, loaded: true, error: '', fetchedAt: new Date().toISOString() });
       const res = await Cloud.saveRoom(room);
       closeModal('modal-generic');
-      renderTeacherPanel();
+      renderTeacherPanel(true);
       showToast(res.ok ? `Đã tạo phòng ${code} và đồng bộ Supabase Cloud!` : `Đã tạo phòng ${code} trên máy (${res.error}).`);
     }
 
@@ -6063,15 +6234,18 @@ NOTIFY pgrst, 'reload schema';`;
     }
 
     function openRoomReport(roomId) {
+      if (!roomId) return;
       State.activeReportRoomId = roomId;
+      // Hủy Realtime phòng cũ, tạo Realtime lọc riêng theo room_id mới
+      Cloud.subscribeRoomRealtime(roomId);
+      // Hiển thị ngay trạng thái loading sạch cho phòng mới (không hiện dữ liệu của phòng cũ)
+      Cloud.roomFetchState.set(String(roomId), { loading: true, loaded: false, error: '', fetchedAt: '' });
       renderTeacherPanel(true);
-      if (Cloud.client) {
-        Cloud.pullAttempts().then(() => {
-          if (State.activeReportRoomId === roomId && !document.getElementById('view-teacher')?.classList.contains('hidden')) {
-            renderTeacherPanel(true);
-          }
-        });
-      }
+      Cloud.pullAttemptsByRoom(roomId).then(() => {
+        if (String(State.activeReportRoomId || '') === String(roomId) && !document.getElementById('view-teacher')?.classList.contains('hidden')) {
+          renderTeacherPanel(true);
+        }
+      });
     }
 
     function renderCloudDiagnosticsBanner(list) {
@@ -6108,32 +6282,43 @@ NOTIFY pgrst, 'reload schema';`;
     }
 
     function renderRoomReportView(el, roomId) {
-      const r = Store.getRooms().find(x => x.id === roomId);
-      if (!r) { State.activeReportRoomId = null; return renderTRooms(el); }
-      const list = Store.getAttempts().filter(a => doesAttemptBelongToRoom(a, r));
-      const avg = list.length ? (list.reduce((s, a) => s + Number(a.score || 0), 0) / list.length).toFixed(2) : '0.00';
-      const max = list.length ? Math.max(...list.map(a => Number(a.score || 0))).toFixed(2) : '0.00';
+      const r = Store.getRooms().find(x => String(x.id) === String(roomId));
+      if (!r) { State.activeReportRoomId = null; Cloud.unsubscribeRoomRealtime(); return renderTRooms(el); }
+      const fState = Cloud.roomFetchState.get(String(r.id)) || { loading: false, loaded: false, error: '', fetchedAt: '' };
+      const cachedForRoom = Cloud.roomAttemptsCache.get(String(r.id));
+      const list = fState.loaded
+        ? (Array.isArray(cachedForRoom) ? cachedForRoom : []).filter(a => doesAttemptBelongToRoom(a, r))
+        : (Array.isArray(cachedForRoom) ? cachedForRoom.filter(a => doesAttemptBelongToRoom(a, r)) : []);
+      const avg = list.length > 0 ? (list.reduce((s, a) => s + Number(a.score || 0), 0) / list.length).toFixed(2) : '—';
+      const max = list.length > 0 ? Math.max(...list.map(a => Number(a.score || 0))).toFixed(2) : '—';
+      const bodyHtml = fState.loading && !fState.loaded
+        ? `<div class="p-10 text-center text-sm text-sky-700 font-semibold"><i class="fa-solid fa-spinner fa-spin mr-2"></i>Đang tải dữ liệu riêng cho phòng PIN ${escapeHtml(r.roomCode)}...</div>`
+        : fState.error && !list.length
+          ? `<div class="p-8 text-center text-sm text-rose-700 font-semibold"><i class="fa-solid fa-triangle-exclamation mr-1.5"></i>${escapeHtml(fState.error)}</div>`
+          : renderAttemptsTableHtml(list);
       el.innerHTML = `
         <div class="bg-white rounded-2xl border border-slate-200 p-5 flex flex-wrap justify-between items-center gap-3">
           <div>
-            <button type="button" onclick="State.activeReportRoomId=null;renderTeacherPanel(true);" class="text-xs font-bold text-brand-600 hover:underline mb-1"><i class="fa-solid fa-arrow-left mr-1"></i>Quay lại danh sách phòng</button>
+            <button type="button" onclick="State.activeReportRoomId=null;Cloud.unsubscribeRoomRealtime();renderTeacherPanel(true);" class="text-xs font-bold text-brand-600 hover:underline mb-1"><i class="fa-solid fa-arrow-left mr-1"></i>Quay lại danh sách phòng</button>
             <h2 class="text-xl font-extrabold text-slate-900">Báo Cáo: ${escapeHtml(r.name)}</h2>
             <p class="text-xs text-slate-500">Lớp ${escapeHtml(r.className)} • Mã PIN: <strong class="font-mono">${escapeHtml(r.roomCode)}</strong> • Đã nộp: <strong>${list.length}</strong> • TB: <strong>${avg}</strong> • Cao nhất: <strong>${max}</strong></p>
           </div>
           <div class="flex gap-2">
-            <button type="button" onclick="Cloud.pullAttempts().then(()=>renderTeacherPanel(true))" class="px-3.5 py-2 rounded-xl bg-indigo-50 text-brand-700 font-bold text-xs border border-indigo-200">Tải lại Cloud</button>
+            <button type="button" onclick="Cloud.pullAttemptsByRoom('${escapeHtml(r.id)}').then(()=>renderTeacherPanel(true))" class="px-3.5 py-2 rounded-xl bg-indigo-50 text-brand-700 font-bold text-xs border border-indigo-200">Tải lại Cloud</button>
             <button type="button" onclick="exportRoomExcel('${escapeHtml(r.id)}')" class="px-3.5 py-2 rounded-xl bg-emerald-600 text-white font-bold text-xs">Xuất Excel</button>
           </div>
         </div>
-        ${renderCloudDiagnosticsBanner(list)}
+        ${fState.error ? `<div class="p-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold">${escapeHtml(fState.error)}</div>` : renderCloudDiagnosticsBanner(list)}
         <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
-          ${renderAttemptsTableHtml(list)}
+          ${bodyHtml}
         </div>`;
     }
 
     function exportRoomExcel(roomId) {
-      const r = Store.getRooms().find(x => x.id === roomId); if (!r) return;
-      const list = Store.getAttempts().filter(a => doesAttemptBelongToRoom(a, r));
+      const r = Store.getRooms().find(x => String(x.id) === String(roomId)); if (!r) return;
+      const roomRows = Cloud.roomAttemptsCache.get(String(r.id));
+      const base = Array.isArray(roomRows) ? roomRows : Store.getAttempts();
+      const list = base.filter(a => doesAttemptBelongToRoom(a, r));
       exportAttemptsExcel(list, `Bang_diem_Lop_${r.className}_Phong_${r.roomCode}`);
     }
 
@@ -6265,19 +6450,22 @@ NOTIFY pgrst, 'reload schema';`;
       renderHomeModules();
       renderHomeQuizzes();
       const params = parseUrlParams();
+      let matchedUrlRoom = null;
+      if (params.room) {
+        const rooms = await Cloud.pullRooms();
+        matchedUrlRoom = rooms.find(r => String(r.roomCode) === params.room) || null;
+      }
       const draft = readJson(STORAGE.DRAFT, null);
       const matchesDraft = draft && (
         (!params.room && !params.quiz) ||
-        (params.room && String(draft.roomCode || '') === String(params.room)) ||
+        (params.room && matchedUrlRoom && String(draft.roomId || '') === String(matchedUrlRoom.id)) ||
         (params.quiz && String(draft.quizId || '') === String(params.quiz))
       );
       if (matchesDraft && restoreActiveDraftSession()) {
         return;
       }
       if (params.room) {
-        const rooms = await Cloud.pullRooms();
-        const found = rooms.find(r => String(r.roomCode) === params.room);
-        if (found) openJoinForRoom(found);
+        if (matchedUrlRoom) openJoinForRoom(matchedUrlRoom);
         else showToast(`Không tìm thấy phòng học mã ${params.room}.`);
       } else if (params.quiz) {
         openJoinForQuiz(params.quiz);

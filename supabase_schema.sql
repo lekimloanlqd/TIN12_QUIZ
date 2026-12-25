@@ -153,6 +153,86 @@ CREATE INDEX IF NOT EXISTS idx_attempts_student_name ON public.student_attempts 
 CREATE INDEX IF NOT EXISTS idx_attempts_room_code ON public.student_attempts (room_code);
 CREATE INDEX IF NOT EXISTS idx_attempts_room_id ON public.student_attempts (room_id);
 CREATE INDEX IF NOT EXISTS idx_attempts_module_type ON public.student_attempts (module_type);
+-- Index phức hợp tối ưu chống timeout [57014] khi lọc theo phòng/lớp/đề và phân trang mới nhất
+CREATE INDEX IF NOT EXISTS idx_attempts_room_submitted ON public.student_attempts (room_id, submitted_at DESC);
+CREATE INDEX IF NOT EXISTS idx_attempts_class_submitted ON public.student_attempts (class_name, submitted_at DESC);
+CREATE INDEX IF NOT EXISTS idx_attempts_quiz_submitted ON public.student_attempts (quiz_id, submitted_at DESC);
+
+-- RPC thống kê nhẹ trong PostgreSQL (SECURITY INVOKER, giữ nguyên RLS, không kéo session_data JSONB)
+CREATE OR REPLACE FUNCTION public.get_room_attempt_stats(p_room_id TEXT)
+RETURNS TABLE (
+    attempt_count BIGINT,
+    avg_score NUMERIC,
+    max_score NUMERIC,
+    min_score NUMERIC,
+    passed_count BIGINT,
+    failed_count BIGINT
+)
+LANGUAGE sql STABLE SECURITY INVOKER AS $$
+    SELECT
+        COUNT(*)::BIGINT,
+        CASE WHEN COUNT(*) > 0 THEN ROUND(AVG(score)::NUMERIC, 2) ELSE NULL END,
+        CASE WHEN COUNT(*) > 0 THEN ROUND(MAX(score)::NUMERIC, 2) ELSE NULL END,
+        CASE WHEN COUNT(*) > 0 THEN ROUND(MIN(score)::NUMERIC, 2) ELSE NULL END,
+        COUNT(*) FILTER (WHERE score >= 5)::BIGINT,
+        COUNT(*) FILTER (WHERE score < 5)::BIGINT
+    FROM public.student_attempts
+    WHERE room_id = p_room_id;
+$$;
+
+CREATE OR REPLACE FUNCTION public.get_rooms_attempt_stats()
+RETURNS TABLE (
+    room_id TEXT,
+    attempt_count BIGINT,
+    avg_score NUMERIC,
+    max_score NUMERIC,
+    min_score NUMERIC,
+    passed_count BIGINT,
+    failed_count BIGINT
+)
+LANGUAGE sql STABLE SECURITY INVOKER AS $$
+    SELECT
+        sa.room_id,
+        COUNT(*)::BIGINT,
+        CASE WHEN COUNT(*) > 0 THEN ROUND(AVG(sa.score)::NUMERIC, 2) ELSE NULL END,
+        CASE WHEN COUNT(*) > 0 THEN ROUND(MAX(sa.score)::NUMERIC, 2) ELSE NULL END,
+        CASE WHEN COUNT(*) > 0 THEN ROUND(MIN(sa.score)::NUMERIC, 2) ELSE NULL END,
+        COUNT(*) FILTER (WHERE sa.score >= 5)::BIGINT,
+        COUNT(*) FILTER (WHERE sa.score < 5)::BIGINT
+    FROM public.student_attempts sa
+    WHERE sa.room_id IS NOT NULL AND sa.room_id <> ''
+    GROUP BY sa.room_id;
+$$;
+
+CREATE OR REPLACE FUNCTION public.get_attempts_overview_stats()
+RETURNS TABLE (
+    total_count BIGINT,
+    avg_score NUMERIC,
+    max_score NUMERIC,
+    min_score NUMERIC,
+    gioi_count BIGINT,
+    kha_count BIGINT,
+    tb_count BIGINT,
+    chua_dat_count BIGINT,
+    unlinked_count BIGINT
+)
+LANGUAGE sql STABLE SECURITY INVOKER AS $$
+    SELECT
+        COUNT(*)::BIGINT,
+        CASE WHEN COUNT(*) > 0 THEN ROUND(AVG(score)::NUMERIC, 2) ELSE 0 END,
+        CASE WHEN COUNT(*) > 0 THEN ROUND(MAX(score)::NUMERIC, 2) ELSE NULL END,
+        CASE WHEN COUNT(*) > 0 THEN ROUND(MIN(score)::NUMERIC, 2) ELSE NULL END,
+        COUNT(*) FILTER (WHERE score >= 8)::BIGINT,
+        COUNT(*) FILTER (WHERE score >= 6.5 AND score < 8)::BIGINT,
+        COUNT(*) FILTER (WHERE score >= 5 AND score < 6.5)::BIGINT,
+        COUNT(*) FILTER (WHERE score < 5)::BIGINT,
+        COUNT(*) FILTER (WHERE (room_id IS NULL OR room_id = '') AND (room_code IS NULL OR room_code = ''))::BIGINT
+    FROM public.student_attempts;
+$$;
+
+GRANT EXECUTE ON FUNCTION public.get_room_attempt_stats(TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.get_rooms_attempt_stats() TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.get_attempts_overview_stats() TO anon, authenticated;
 
 -- 6. BẢNG QUẢN LÝ PHÒNG HỌC & BÁO CÁO THEO LỚP (QUIZ ROOMS)
 CREATE TABLE IF NOT EXISTS public.quiz_rooms (
